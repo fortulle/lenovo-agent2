@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>机房管理系统</title>
+    <link rel="stylesheet" href="/css/style.css">
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">DC</span>
+          <div>
+            <strong>机房管理系统</strong>
+            <small>ROOM-01</small>
+          </div>
+        </div>
+        <nav class="nav" aria-label="主导航">
+          <button class="nav-item active" data-view="dashboard">总览</button>
+          <button class="nav-item" data-view="power">强电</button>
+          <button class="nav-item" data-view="network">弱电</button>
+          <button class="nav-item" data-view="servers">推荐</button>
+          <button class="nav-item" data-view="deploy">批次</button>
+          <button class="nav-item" data-view="alerts">警示</button>
+        </nav>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">constraint first deployment</p>
+            <h1 id="view-title">总览</h1>
+          </div>
+          <div class="status-strip" id="status-strip"></div>
+        </header>
+
+        <section id="app" class="workspace" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <template id="metric-template">
+      <article class="metric">
+        <small></small>
+        <strong></strong>
+        <span></span>
+      </article>
+    </template>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
