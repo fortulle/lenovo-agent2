@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>机房管理系统 · Lenovo DC-MGR</title>
+    <meta name="description" content="constraint-first datacenter deployment">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css?v=2">
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">DC</span>
+          <div>
+            <strong>机房管理系统</strong>
+            <small>ROOM-01</small>
+          </div>
+        </div>
+        <nav class="nav" aria-label="主导航">
+          <button class="nav-item active" data-view="dashboard">总览</button>
+          <button class="nav-item" data-view="power">强电</button>
+          <button class="nav-item" data-view="network">弱电</button>
+          <button class="nav-item" data-view="servers">推荐</button>
+          <button class="nav-item" data-view="deploy">批次</button>
+          <button class="nav-item" data-view="alerts">警示</button>
+        </nav>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+          <p class="eyebrow">constraint first deployment</p>
+          <h1 id="view-title" class="view-title">总览</h1>
+          </div>
+          <div class="status-strip" id="status-strip"></div>
+        </header>
+
+        <section id="app" class="workspace" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <template id="metric-template">
+      <article class="metric">
+        <small></small>
+        <strong></strong>
+        <span></span>
+      </article>
+    </template>
+
+    <template id="skeleton-dashboard">
+      <section class="grid" aria-label="加载中">
+        <div class="span-3"><div class="panel skeleton skeleton-card"><div class="skeleton-line" style="width:40%"></div><div class="skeleton-line skeleton-title" style="width:60%"></div></div></div>
+        <div class="span-3"><div class="panel skeleton skeleton-card"><div class="skeleton-line" style="width:40%"></div><div class="skeleton-line skeleton-title" style="width:60%"></div></div></div>
+        <div class="span-3"><div class="panel skeleton skeleton-card"><div class="skeleton-line" style="width:40%"></div><div class="skeleton-line skeleton-title" style="width:60%"></div></div></div>
+        <div class="span-3"><div class="panel skeleton skeleton-card"><div class="skeleton-line" style="width:40%"></div><div class="skeleton-line skeleton-title" style="width:60%"></div></div></div>
+        <div class="span-8"><div class="panel skeleton" style="min-height:260px;"><div class="skeleton-line" style="width:30%"></div></div></div>
+        <div class="span-4"><div class="panel skeleton" style="min-height:260px;"><div class="skeleton-line" style="width:30%"></div></div></div>
+      </section>
+    </template>
+
+    <script type="module" src="/js/app.js?v=2"></script>
+  </body>
+</html>
