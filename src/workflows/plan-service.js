@@ -160,6 +160,8 @@ function replaceInventory(draft, executedState) {
   draft.devices = clone(executedState.devices);
   draft.power_connections = clone(executedState.power_connections);
   draft.network_connections = clone(executedState.network_connections);
+  draft.demo_conditions = clone(executedState.demo_conditions);
+  draft.service_health = clone(executedState.service_health);
 }
 
 export function createPlanService({
@@ -192,19 +194,35 @@ export function createPlanService({
     }
 
     const state = repository.read();
-    const planning = effectiveRequest.kind === "placement"
-      ? planner.recommend(state, effectiveRequest.device ?? {}, { limit: effectiveRequest.limit ?? 8 })
-      : { request: effectiveRequest, candidates: [], rejected_count: 1 };
+    let planning;
+    if (effectiveRequest.kind === "placement") {
+      planning = planner.recommend(state, effectiveRequest.device ?? {}, { limit: effectiveRequest.limit ?? 8 });
+    } else if (["alarm_remediation", "change"].includes(effectiveRequest.kind) && Array.isArray(effectiveRequest.actions)) {
+      const validation = evaluateActions(state, effectiveRequest.actions);
+      planning = {
+        request: effectiveRequest,
+        candidates: [{
+          id: `${effectiveRequest.kind.toUpperCase()}-ACTIONS`,
+          rack_id: effectiveRequest.actions.find((action) => action.rack_id)?.rack_id ?? null,
+          layer_id: effectiveRequest.actions.find((action) => action.layer_id)?.layer_id ?? null,
+          score: 0,
+          risk: effectiveRequest.risk ?? (validation.warnings.length ? "warning" : "safe"),
+          reasons: clone(effectiveRequest.reasons ?? []),
+          actions: clone(effectiveRequest.actions),
+          validation,
+        }],
+        rejected_count: validation.allowed ? 0 : 1,
+      };
+    } else {
+      planning = { request: effectiveRequest, candidates: [], rejected_count: 1 };
+    }
     const preferred = selectedCandidate(planning, effectiveRequest.candidate_id);
     if (preferred && effectiveRequest.candidate_id) {
       planning.candidates = [preferred, ...planning.candidates.filter((candidate) => candidate.id !== preferred.id)];
     }
-    const agentResult = await applyAgentAdjustment({
-      state,
-      requestDevice: effectiveRequest.device ?? {},
-      planning,
-      agentGateway,
-    });
+    const agentResult = effectiveRequest.kind === "placement"
+      ? await applyAgentAdjustment({ state, requestDevice: effectiveRequest.device ?? {}, planning, agentGateway })
+      : { chosen: planning.candidates[0] ?? null, agent_status: "not_used", agent_adjustment: null };
     const chosen = agentResult.chosen;
     const createdAt = now();
     const plan = {

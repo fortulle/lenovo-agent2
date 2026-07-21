@@ -5,7 +5,7 @@ function gone() {
   throw Object.assign(new Error("Legacy batch execution is disabled; create and confirm a plan instead"), { code: "LEGACY_BATCH_DISABLED" });
 }
 
-export function registerPlanRoutes(router, { repository, planService }) {
+export function registerPlanRoutes(router, { repository, planService, diagnosisEngine = null }) {
   router.add("POST", "/api/plans", async ({ request, context, readJsonBody }) => ({
     status: 201,
     body: await planService.create(await readJsonBody(request), context.actor),
@@ -15,6 +15,10 @@ export function registerPlanRoutes(router, { repository, planService }) {
 
   router.add("POST", "/api/plans/:id/confirm", async ({ request, params, context, readJsonBody }) => {
     await readJsonBody(request);
+    const plan = planService.get(params.id);
+    if (plan.kind === "alarm_remediation" && diagnosisEngine) {
+      return diagnosisEngine.confirmRemediation(params.id, context.actor);
+    }
     return planService.confirm(params.id, context.actor);
   });
 

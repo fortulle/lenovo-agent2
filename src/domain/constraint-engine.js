@@ -49,6 +49,21 @@ export function applyActions(state, actions) {
       continue;
     }
 
+    if (action.type === "set_service_health") {
+      const service = projected.service_health[action.service];
+      if (!service) throw actionError("SERVICE_NOT_FOUND", `Service does not exist: ${action.service}`, { service: action.service });
+      service.status = action.status;
+      service.checked_at = new Date().toISOString();
+      continue;
+    }
+
+    if (action.type === "clear_demo_condition") {
+      const index = projected.demo_conditions.findIndex((condition) => condition.id === action.condition_id);
+      if (index < 0) throw actionError("DEMO_CONDITION_NOT_FOUND", `Demo condition does not exist: ${action.condition_id}`, { condition_id: action.condition_id });
+      projected.demo_conditions.splice(index, 1);
+      continue;
+    }
+
     throw actionError("ACTION_TYPE_INVALID", `Unsupported action: ${action.type}`, { action_type: action.type });
   }
 

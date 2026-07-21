@@ -7,11 +7,15 @@ import { createPlanningEngine } from "./planning/planning-engine.js";
 import { createSimulatedExecutionAdapter } from "./workflows/simulated-execution-adapter.js";
 import { createPlanService } from "./workflows/plan-service.js";
 import { createTopologyService } from "./topology/topology-service.js";
+import { createAlarmEngine } from "./alarms/alarm-engine.js";
+import { createDiagnosisEngine } from "./alarms/diagnosis-engine.js";
 import { createRouter, sendJson } from "./http/router.js";
 import { registerInventoryRoutes } from "./http/routes/inventory-routes.js";
 import { registerTopologyRoutes } from "./http/routes/topology-routes.js";
 import { registerPlanRoutes } from "./http/routes/plan-routes.js";
 import { registerAuditRoutes } from "./http/routes/audit-routes.js";
+import { registerAlarmRoutes } from "./http/routes/alarm-routes.js";
+import { registerDemoRoutes } from "./http/routes/demo-routes.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = resolve(root, "public");
@@ -53,10 +57,19 @@ export function createServerApp({ repository, telemetryProvider, agentGateway = 
     agentGateway,
   });
   const topologyService = createTopologyService();
+  const alarmEngine = createAlarmEngine({ repository });
+  const diagnosisEngine = createDiagnosisEngine({
+    repository,
+    alarmEngine,
+    planService,
+    topologyService,
+  });
 
   registerInventoryRoutes(router, { repository, telemetryProvider });
   registerTopologyRoutes(router, { repository, topologyService });
-  registerPlanRoutes(router, { repository, planService });
+  registerPlanRoutes(router, { repository, planService, diagnosisEngine });
+  registerAlarmRoutes(router, { repository, alarmEngine, diagnosisEngine });
+  registerDemoRoutes(router, { repository, alarmEngine });
   registerAuditRoutes(router, { repository });
 
   return createServer(async (request, response) => {

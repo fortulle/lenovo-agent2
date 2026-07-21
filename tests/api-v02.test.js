@@ -81,3 +81,39 @@ test("V0.2 API returns stable errors for missing entities and invalid JSON", asy
     assert.equal(invalid.body.error, "INVALID_JSON");
   });
 });
+
+test("V0.2 API completes alarm trigger, diagnosis, remediation, confirmation, and recovery", async () => {
+  await withV02Server(async ({ request }) => {
+    const triggered = await request("/api/demo/alarms", { method: "POST", body: { scenario: "power_high" } });
+    assert.equal(triggered.response.status, 201);
+    assert.equal(triggered.body.status, "open");
+
+    const diagnosed = await request(`/api/alarms/${triggered.body.id}/diagnose`, { method: "POST", body: {} });
+    assert.equal(diagnosed.body.root_cause_code, "RACK_POWER_HIGH");
+
+    const remediation = await request(`/api/alarms/${triggered.body.id}/remediation`, { method: "POST", body: {} });
+    assert.equal(remediation.response.status, 201);
+    assert.equal(remediation.body.status, "awaiting_confirmation");
+
+    const confirmed = await request(`/api/plans/${remediation.body.id}/confirm`, { method: "POST", body: {} });
+    assert.equal(confirmed.body.plan.status, "succeeded");
+    assert.equal(confirmed.body.alarm.status, "resolved");
+    assert.equal(confirmed.body.alarm.recovery_verified, true);
+
+    const alarms = await request("/api/alarms");
+    assert.ok(alarms.body.items.some((alarm) => alarm.id === triggered.body.id && alarm.status === "resolved"));
+  });
+});
+
+test("demo reset restores seed state and records an administrative audit", async () => {
+  await withV02Server(async ({ request }) => {
+    await request("/api/demo/alarms", { method: "POST", body: { scenario: "collector_offline" } });
+    const reset = await request("/api/demo/reset", { method: "POST", body: {} });
+    assert.equal(reset.response.status, 200);
+    assert.equal(reset.body.room.id, "L5-A2-08");
+    assert.equal(reset.body.alarms.length, 0);
+
+    const audit = await request("/api/audit");
+    assert.ok(audit.body.items.some((entry) => entry.action === "demo_state_reset"));
+  });
+});
