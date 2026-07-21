@@ -55,3 +55,28 @@ test("visual system defines the single-line-diagram palette and responsive focus
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /@media\s*\(max-width:\s*900px\)/);
 });
+
+test("interactive views expose every closed-loop action", () => {
+  const viewFiles = ["agent-console", "topology", "alarms", "audit"];
+  for (const name of viewFiles) assert.equal(existsSync(`public/js/views/${name}.js`), true, `${name}.js should exist`);
+  const files = viewFiles.map((name) => read(`public/js/views/${name}.js`)).join("\n");
+  for (const action of [
+    "createPlan",
+    "confirmPlan",
+    "loadTopology",
+    "triggerDemoAlarm",
+    "diagnoseAlarm",
+    "createRemediation",
+    "resetDemoState",
+  ]) assert.match(files, new RegExp(action));
+  assert.doesNotMatch(files, /forceResolve|force_resolve|强制恢复/);
+});
+
+test("state and application register planning, topology, alarms, and audit views", () => {
+  const state = read("public/js/state.js");
+  const app = read("public/js/app.js");
+  for (const name of ["renderAgentConsole", "renderTopology", "renderAlarms", "renderAudit"]) assert.match(app, new RegExp(name));
+  assert.match(state, /export async function createPlan/);
+  assert.match(state, /export async function confirmPlan/);
+  assert.match(state, /export async function resetDemoState/);
+});

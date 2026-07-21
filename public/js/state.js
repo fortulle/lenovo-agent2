@@ -13,6 +13,12 @@ const state = {
   config: null,
   selectedRack: null,
   selectedDeviceTopology: null,
+  currentPlan: null,
+  lastExecution: null,
+  topologyResult: null,
+  selectedAlarm: null,
+  diagnosis: null,
+  audit: [],
 };
 
 function notify() {
@@ -47,7 +53,10 @@ export async function refreshRoom() {
       get("/api/topology/power"),
       get("/api/config/status"),
     ]);
-    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, config, loading: false });
+    const selectedAlarm = state.selectedAlarm
+      ? alarms.items.find((alarm) => alarm.id === state.selectedAlarm.id) ?? state.selectedAlarm
+      : null;
+    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, config, selectedAlarm, loading: false });
   } catch (error) {
     assign({ loading: false, error });
     throw error;
@@ -73,6 +82,93 @@ export async function loadDeviceTopology(id) {
   }
 }
 
+export async function createPlan(request) {
+  const currentPlan = await post("/api/plans", request);
+  assign({ currentPlan, lastExecution: null });
+  await loadAudit();
+  return currentPlan;
+}
+
+export async function confirmPlan(planId) {
+  const result = await post(`/api/plans/${encodeURIComponent(planId)}/confirm`);
+  assign({ currentPlan: result.plan, lastExecution: result.execution, selectedAlarm: result.alarm ?? state.selectedAlarm });
+  await refreshRoom();
+  await loadAudit();
+  return result;
+}
+
+export async function loadTopology(query = "") {
+  const normalized = query.trim();
+  const deviceQuery = normalized.toUpperCase().startsWith("SRV-");
+  const topologyResult = deviceQuery
+    ? { kind: "device", query: normalized, device: await get(`/api/topology/devices/${encodeURIComponent(normalized)}`) }
+    : {
+        kind: "aggregate",
+        query: normalized,
+        power: await get("/api/topology/power"),
+        network: await get("/api/topology/network"),
+      };
+  assign({ topologyResult });
+  return topologyResult;
+}
+
+export async function triggerDemoAlarm(scenario) {
+  const selectedAlarm = await post("/api/demo/alarms", { scenario });
+  assign({ selectedAlarm, diagnosis: null, currentPlan: null, lastExecution: null });
+  await refreshRoom();
+  await loadAudit();
+  return selectedAlarm;
+}
+
+export function selectAlarm(id) {
+  assign({ selectedAlarm: state.alarms.find((alarm) => alarm.id === id) ?? null, diagnosis: null, currentPlan: null, lastExecution: null });
+}
+
+export async function acknowledgeAlarm(id) {
+  const selectedAlarm = await post(`/api/alarms/${encodeURIComponent(id)}/acknowledge`);
+  const alarms = await get("/api/alarms");
+  assign({ alarms: alarms.items, selectedAlarm });
+  await loadAudit();
+  return selectedAlarm;
+}
+
+export async function diagnoseAlarm(id) {
+  const diagnosis = await post(`/api/alarms/${encodeURIComponent(id)}/diagnose`);
+  const alarms = await get("/api/alarms");
+  assign({ alarms: alarms.items, selectedAlarm: alarms.items.find((alarm) => alarm.id === id), diagnosis });
+  await loadAudit();
+  return diagnosis;
+}
+
+export async function createRemediation(id) {
+  const currentPlan = await post(`/api/alarms/${encodeURIComponent(id)}/remediation`);
+  const alarms = await get("/api/alarms");
+  assign({ alarms: alarms.items, selectedAlarm: alarms.items.find((alarm) => alarm.id === id), currentPlan });
+  await loadAudit();
+  return currentPlan;
+}
+
+export async function loadAudit() {
+  const result = await get("/api/audit");
+  assign({ audit: result.items });
+  return result.items;
+}
+
+export async function resetDemoState() {
+  await post("/api/demo/reset");
+  assign({
+    route: { name: "overview" },
+    currentPlan: null,
+    lastExecution: null,
+    selectedAlarm: null,
+    diagnosis: null,
+    topologyResult: null,
+    selectedRack: null,
+  });
+  await refreshRoom();
+  await loadAudit();
+}
+
 export async function login(username, password) {
   const session = await post("/api/auth/login", { username, password });
   assign({ session, route: { name: "overview" } });
@@ -87,6 +183,9 @@ export async function logout() {
     racks: [],
     alarms: [],
     selectedRack: null,
+    currentPlan: null,
+    selectedAlarm: null,
+    audit: [],
   });
 }
 

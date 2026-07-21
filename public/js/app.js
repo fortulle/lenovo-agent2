@@ -1,15 +1,22 @@
-import { clear, emptyState, h, loadingState, sourceBadge, statusBadge } from "./components.js";
+import { clear, emptyState, h, loadingState, statusBadge } from "./components.js";
 import {
   bootstrap,
   getState,
+  loadAudit,
   loadRack,
+  loadTopology,
   login,
   logout,
+  selectAlarm,
   setRoute,
   subscribe,
 } from "./state.js";
 import { renderOverview } from "./views/overview.js";
 import { renderRackDetail } from "./views/rack-detail.js";
+import { renderAgentConsole } from "./views/agent-console.js";
+import { renderTopology } from "./views/topology.js";
+import { renderAlarms } from "./views/alarms.js";
+import { renderAudit } from "./views/audit.js";
 
 const app = document.querySelector("#app");
 const title = document.querySelector("#view-title");
@@ -30,6 +37,8 @@ const titles = {
 };
 
 let requestedRackId = null;
+let requestedTopology = false;
+let auditLoaded = false;
 
 function topLevelRoute(route) {
   return route.name === "rack" ? "overview" : route.name;
@@ -41,10 +50,6 @@ function renderStatus(state) {
     statusBadge(`报警 ${state.alarms.filter((alarm) => alarm.status !== "resolved").length}`, state.alarms.some((alarm) => alarm.status !== "resolved") ? "warning" : "ok"),
     state.config?.agent_configured ? statusBadge(`Agent ${state.config.agent_model}`, "ok") : statusBadge("Agent 未配置 · 规则降级", "warning"),
   );
-}
-
-function renderPlaceholder(name) {
-  clear(app, emptyState(`${titles[name]}界面即将接入`, "总览与机柜详情已可交互；该闭环将在下一阶段连接现有 API。"));
 }
 
 function render() {
@@ -78,7 +83,27 @@ function render() {
       clear(app, loadingState(`正在读取 ${state.route.id} 机柜`));
       loadRack(state.route.id).finally(() => { requestedRackId = null; });
     }
-  } else renderPlaceholder(state.route.name);
+  } else if (state.route.name === "agent") renderAgentConsole(app, state);
+  else if (state.route.name === "topology") {
+    renderTopology(app, state);
+    const desiredQuery = state.route.id || "SRV-DEMO-10U";
+    if ((!state.topologyResult || state.route.id && state.topologyResult.query !== state.route.id) && !requestedTopology) {
+      requestedTopology = true;
+      loadTopology(desiredQuery).finally(() => { requestedTopology = false; });
+    }
+  } else if (state.route.name === "alarms") {
+    if (state.route.id && state.selectedAlarm?.id !== state.route.id && state.alarms.some((alarm) => alarm.id === state.route.id)) {
+      selectAlarm(state.route.id);
+      return;
+    }
+    renderAlarms(app, state);
+  } else if (state.route.name === "audit") {
+    renderAudit(app, state);
+    if (!auditLoaded) {
+      auditLoaded = true;
+      loadAudit().catch(() => { auditLoaded = false; });
+    }
+  } else clear(app, emptyState("未知界面", "请从左侧导航选择功能。"));
 }
 
 document.querySelector(".primary-nav").addEventListener("click", (event) => {
