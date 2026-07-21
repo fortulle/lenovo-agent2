@@ -59,6 +59,13 @@ test("10U devices fit L01 with its single 2U reserve", () => {
   assert.equal(result.after["CAB-01"].used_u, 10);
 });
 
+test("devices larger than the supported 10U server size are blocked", () => {
+  const result = evaluateActions(createDemoState(), [placement({ id: "TOO-LARGE", u_size: 20 })]);
+
+  assert.equal(result.allowed, false);
+  assert.ok(result.blockers.some((issue) => issue.code === "DEVICE_U_UNSUPPORTED"));
+});
+
 test("power uses the 10kW rack design ceiling", () => {
   const result = evaluateActions(createDemoState(), [placement(
     { id: "POWER-OVER", u_size: 10, rated_power_w: 10_001 },

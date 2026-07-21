@@ -100,6 +100,12 @@ function validateRack(state, rack, blockers, warnings) {
         layer_id: device.layer_id,
       }));
     }
+    if (Number(device.u_size) > 10) {
+      blockers.push(issue("DEVICE_U_UNSUPPORTED", device.id, `${device.id} exceeds the supported 10U server size`, "blocker", {
+        rack_id: rack.id,
+        u_size: Number(device.u_size),
+      }));
+    }
   }
 
   const capacity = capacitySnapshot(state, rack.id);

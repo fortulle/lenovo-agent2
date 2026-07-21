@@ -122,7 +122,8 @@ test("API recommends server placement from input parameters", async () => {
     assert.equal(recommended.response.status, 200);
     assert.ok(recommended.body.items.length > 0);
     assert.equal(recommended.body.items[0].allowed, true);
-    assert.equal(recommended.body.ignored_constraints.includes("POWER_BRANCH_CAPACITY"), true);
+    assert.deepEqual(recommended.body.ignored_constraints, []);
+    assert.equal(recommended.body.unavailable_constraints.includes("REAL_POWER_TELEMETRY"), true);
   });
 });
 
