@@ -149,7 +149,7 @@ function structuredForm(state) {
       ])]),
       h("label", { className: "form-field" }, ["执行演示", h("select", { name: "fail_at" }, [
         h("option", { value: "", text: "正常执行" }),
-        h("option", { value: "applied", text: "模拟执行中失败并回滚" }),
+        h("option", { value: "written", text: "模拟执行中失败并回滚" }),
       ])]),
     ]),
     h("button", { type: "submit", className: "primary-button", text: "生成上架方案", disabled: state.session.role !== "admin" }),

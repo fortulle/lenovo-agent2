@@ -17,6 +17,7 @@ import { registerAuditRoutes } from "./http/routes/audit-routes.js";
 import { registerAlarmRoutes } from "./http/routes/alarm-routes.js";
 import { registerDemoRoutes } from "./http/routes/demo-routes.js";
 import { registerAuthRoutes } from "./http/routes/auth-routes.js";
+import { registerHealthRoutes } from "./http/routes/health-routes.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = resolve(root, "public");
@@ -77,6 +78,7 @@ export function createServerApp({ repository, telemetryProvider, agentGateway = 
   });
 
   if (auth) registerAuthRoutes(router, { auth });
+  registerHealthRoutes(router, { repository, telemetryProvider, agentGateway });
   registerInventoryRoutes(router, { repository, telemetryProvider });
   registerTopologyRoutes(router, { repository, topologyService });
   registerPlanRoutes(router, { repository, planService, diagnosisEngine });

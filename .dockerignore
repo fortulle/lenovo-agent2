@@ -1,0 +1,13 @@
+.git
+.worktrees
+.env
+.env.*
+!.env.example
+node_modules
+output
+playwright-report
+test-results
+tests
+docs
+data/runtime
+npm-debug.log*
