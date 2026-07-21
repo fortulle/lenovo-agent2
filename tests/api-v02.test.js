@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { withV02Server } from "./helpers.js";
+
+function placementRequest() {
+  return {
+    kind: "placement",
+    device: {
+      id: "SRV-API-V02",
+      count: 1,
+      u_size: 4,
+      rated_power_w: 1_200,
+      real_power_w: null,
+      weight_kg: 30,
+      network_ports: 2,
+      preferred_rack_ids: ["CAB-03"],
+    },
+  };
+}
+
+test("V0.2 API exposes room, capacity, rack layers, devices, and topology", async () => {
+  await withV02Server(async ({ request }) => {
+    const room = await request("/api/room");
+    const capacity = await request("/api/capacity");
+    const rack = await request("/api/racks/CAB-09");
+    const device = await request("/api/devices/SRV-DEMO-10U");
+    const topology = await request("/api/topology/devices/SRV-DEMO-10U");
+
+    assert.equal(room.response.status, 200);
+    assert.equal(room.body.id, "L5-A2-08");
+    assert.equal(room.body.rack_count, 22);
+    assert.equal(capacity.body.items.length, 22);
+    assert.equal(capacity.body.items.find((item) => item.rack_id === "CAB-01").real_power_w, null);
+    assert.equal(rack.body.layers[0].id, "L01");
+    assert.equal(rack.body.layers[0].usable_u, 10);
+    assert.equal(device.body.hostname, "gpu-demo-01");
+    assert.equal(topology.body.redundancy, "unverified");
+  });
+});
+
+test("V0.2 API creates and executes a plan through one confirmation", async () => {
+  await withV02Server(async ({ request }) => {
+    const created = await request("/api/plans", { method: "POST", body: placementRequest() });
+    assert.equal(created.response.status, 201);
+    assert.equal(created.body.status, "awaiting_confirmation");
+
+    const before = await request("/api/racks/CAB-03");
+    assert.equal(before.body.devices.some((device) => device.id === "SRV-API-V02"), false);
+
+    const confirmed = await request(`/api/plans/${created.body.id}/confirm`, { method: "POST", body: {} });
+    assert.equal(confirmed.response.status, 200);
+    assert.equal(confirmed.body.plan.status, "succeeded");
+
+    const after = await request("/api/racks/CAB-03");
+    assert.equal(after.body.devices.some((device) => device.id === "SRV-API-V02"), true);
+    assert.ok(after.body.state_version > before.body.state_version);
+
+    const repeated = await request(`/api/plans/${created.body.id}/confirm`, { method: "POST", body: {} });
+    assert.equal(repeated.response.status, 409);
+    assert.equal(repeated.body.error, "PLAN_ALREADY_CONFIRMED");
+  });
+});
+
+test("V0.2 API disables legacy batch mutation without final confirmation", async () => {
+  await withV02Server(async ({ request }) => {
+    const result = await request("/api/deploy/batch", { method: "POST", body: { servers: [] } });
+
+    assert.equal(result.response.status, 410);
+    assert.equal(result.body.error, "LEGACY_BATCH_DISABLED");
+  });
+});
+
+test("V0.2 API returns stable errors for missing entities and invalid JSON", async () => {
+  await withV02Server(async ({ request }) => {
+    const missing = await request("/api/racks/CAB-99");
+    assert.equal(missing.response.status, 404);
+    assert.equal(missing.body.error, "RACK_NOT_FOUND");
+
+    const invalid = await request("/api/plans", { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+    assert.equal(invalid.response.status, 400);
+    assert.equal(invalid.body.error, "INVALID_JSON");
+  });
+});
