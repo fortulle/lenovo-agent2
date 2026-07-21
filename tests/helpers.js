@@ -2,6 +2,7 @@ import { createDemoState } from "../src/demo-state.js";
 import { createServerApp } from "../src/http-app.js";
 import { createMemoryRepository } from "../src/repositories/state-repository.js";
 import { createDemoTelemetryProvider } from "../src/telemetry/demo-telemetry-provider.js";
+import { createSessionAuth } from "../src/auth/session-auth.js";
 
 export async function withV02Server(assertions, overrides = {}) {
   const repository = overrides.repository ?? createMemoryRepository(overrides.state ?? createDemoState());
@@ -33,4 +34,37 @@ export async function withV02Server(assertions, overrides = {}) {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+export async function withAuthenticatedServer(assertions) {
+  const auth = createSessionAuth({
+    sessionSecret: "unit-test-session-secret",
+    adminPassword: "admin-pass",
+    viewerPassword: "viewer-pass",
+    secureCookies: false,
+  });
+
+  await withV02Server(async ({ repository, request: rawRequest, baseUrl }) => {
+    const request = (path, options = {}) => rawRequest(path, {
+      ...options,
+      headers: {
+        origin: baseUrl,
+        ...(options.cookie ? { cookie: options.cookie } : {}),
+        ...(options.headers ?? {}),
+      },
+    });
+
+    async function login(username, password) {
+      const result = await request("/api/auth/login", {
+        method: "POST",
+        body: { username, password },
+      });
+      return {
+        ...result,
+        cookie: result.response.headers.get("set-cookie") ?? "",
+      };
+    }
+
+    await assertions({ repository, request, login, baseUrl });
+  }, { auth });
 }

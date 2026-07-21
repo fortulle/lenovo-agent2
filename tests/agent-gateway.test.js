@@ -26,14 +26,28 @@ function fakeChatCompletion(content, status = 200) {
   };
 }
 
-test("runtime status never exposes Agent API key or base URL", () => {
-  const env = { AGENT_BASE_URL: "http://private-model", AGENT_API_KEY: "secret-value", AGENT_MODEL: "glm-demo" };
+test("runtime status exposes only safe configuration metadata", () => {
+  const env = {
+    AGENT_BASE_URL: "http://private-model",
+    AGENT_API_KEY: "secret-value",
+    AGENT_MODEL: "glm-demo",
+    SESSION_SECRET: "session-secret",
+    APP_ADMIN_PASSWORD: "admin-secret",
+    APP_VIEWER_PASSWORD: "viewer-secret",
+  };
   const status = getRuntimeConfig(env);
   const internal = getAgentConfig(env);
 
-  assert.deepEqual(status, { agent_configured: true, agent_model: "glm-demo", telemetry_status: "not_connected" });
+  assert.deepEqual(status, {
+    agent_configured: true,
+    agent_model: "glm-demo",
+    authentication_configured: true,
+    telemetry_status: "not_connected",
+    application_version: "0.2.0",
+  });
   assert.equal(JSON.stringify(status).includes("secret-value"), false);
   assert.equal(JSON.stringify(status).includes("private-model"), false);
+  assert.equal(JSON.stringify(status).includes("session-secret"), false);
   assert.equal(internal.apiKey, "secret-value");
 });
 

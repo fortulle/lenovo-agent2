@@ -1,7 +1,8 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAgentGateway } from "./src/agent/agent-gateway.js";
-import { getAgentConfig, getRuntimeConfig } from "./src/config.js";
+import { createSessionAuth } from "./src/auth/session-auth.js";
+import { getAgentConfig, getAuthConfig, getRuntimeConfig } from "./src/config.js";
 import { createServerApp } from "./src/http-app.js";
 import { createJsonRepository } from "./src/repositories/state-repository.js";
 import { createDemoTelemetryProvider } from "./src/telemetry/demo-telemetry-provider.js";
@@ -15,10 +16,12 @@ const repository = createJsonRepository({
   statePath: join(root, "data", "runtime", "state.json"),
 });
 const agentGateway = runtime.agent_configured ? createAgentGateway(getAgentConfig()) : null;
+const auth = createSessionAuth(getAuthConfig());
 const server = createServerApp({
   repository,
   telemetryProvider: createDemoTelemetryProvider(),
   agentGateway,
+  auth,
 });
 
 server.listen(port, host, () => {

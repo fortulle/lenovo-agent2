@@ -16,6 +16,7 @@ import { registerPlanRoutes } from "./http/routes/plan-routes.js";
 import { registerAuditRoutes } from "./http/routes/audit-routes.js";
 import { registerAlarmRoutes } from "./http/routes/alarm-routes.js";
 import { registerDemoRoutes } from "./http/routes/demo-routes.js";
+import { registerAuthRoutes } from "./http/routes/auth-routes.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicDir = resolve(root, "public");
@@ -29,12 +30,14 @@ const contentTypes = {
 
 function errorStatus(code) {
   if (["INVALID_JSON", "AGENT_INPUT_INVALID"].includes(code)) return 400;
+  if (["AUTH_REQUIRED", "INVALID_CREDENTIALS"].includes(code)) return 401;
+  if (["FORBIDDEN", "ORIGIN_MISMATCH"].includes(code)) return 403;
   if (code === "REQUEST_TOO_LARGE") return 413;
   if (code === "LEGACY_BATCH_DISABLED") return 410;
   if (code?.endsWith("_NOT_FOUND") || code === "PLAN_NOT_FOUND") return 404;
   if (["STATE_VERSION_CONFLICT", "PLAN_STALE", "PLAN_ALREADY_CONFIRMED", "PLAN_NOT_CONFIRMABLE"].includes(code)) return 409;
   if (["PLAN_BLOCKED", "AGENT_RESPONSE_INVALID"].includes(code)) return 422;
-  if (code === "AGENT_UNAVAILABLE") return 503;
+  if (["AGENT_UNAVAILABLE", "AUTH_NOT_CONFIGURED"].includes(code)) return 503;
   return 500;
 }
 
@@ -45,6 +48,14 @@ function serveStatic(pathname, response) {
   response.writeHead(200, { "content-type": contentTypes[extname(fullPath)] ?? "application/octet-stream" });
   createReadStream(fullPath).pipe(response);
   return true;
+}
+
+function requiresAdmin(method, pathname) {
+  if (method !== "POST") return false;
+  return pathname === "/api/plans"
+    || /^\/api\/plans\/[^/]+\/confirm$/.test(pathname)
+    || /^\/api\/alarms\/[^/]+\/(acknowledge|diagnose|remediation)$/.test(pathname)
+    || /^\/api\/demo\/(alarms|reset)$/.test(pathname);
 }
 
 export function createServerApp({ repository, telemetryProvider, agentGateway = null, auth = null }) {
@@ -65,6 +76,7 @@ export function createServerApp({ repository, telemetryProvider, agentGateway = 
     topologyService,
   });
 
+  if (auth) registerAuthRoutes(router, { auth });
   registerInventoryRoutes(router, { repository, telemetryProvider });
   registerTopologyRoutes(router, { repository, topologyService });
   registerPlanRoutes(router, { repository, planService, diagnosisEngine });
@@ -74,11 +86,18 @@ export function createServerApp({ repository, telemetryProvider, agentGateway = 
 
   return createServer(async (request, response) => {
     const url = new URL(request.url, "http://localhost");
-    const context = auth
-      ? await auth.context(request)
-      : { actor: "demo-admin", role: "admin" };
-
     try {
+      const context = auth
+        ? await auth.context(request)
+        : { actor: "demo-admin", role: "admin" };
+
+      if (auth && url.pathname.startsWith("/api/")) {
+        auth.verifyMutationOrigin(request);
+        const publicRoute = url.pathname === "/api/auth/login" || url.pathname === "/api/auth/session";
+        if (!publicRoute) auth.requireViewer(context);
+        if (requiresAdmin(request.method, url.pathname)) auth.requireAdmin(context);
+      }
+
       if (await router.dispatch(request, response, context)) return;
       if (request.method === "GET" && serveStatic(url.pathname, response)) return;
       sendJson(response, 404, { error: "NOT_FOUND", message: "Route does not exist" });
