@@ -1,7 +1,17 @@
-export function getRuntimeConfig(env = process.env) {
-  const apiKey = env.DATACENTER_API_KEY || env.OPENAI_API_KEY || "";
+export function getAgentConfig(env = process.env) {
   return {
-    external_api_configured: apiKey.trim().length > 0,
-    external_api_source: env.DATACENTER_API_KEY ? "DATACENTER_API_KEY" : env.OPENAI_API_KEY ? "OPENAI_API_KEY" : null,
+    baseUrl: env.AGENT_BASE_URL?.trim() ?? "",
+    apiKey: env.AGENT_API_KEY?.trim() ?? "",
+    model: env.AGENT_MODEL?.trim() ?? "",
+    timeoutMs: Number(env.AGENT_TIMEOUT_MS || 8_000),
+  };
+}
+
+export function getRuntimeConfig(env = process.env) {
+  const agent = getAgentConfig(env);
+  return {
+    agent_configured: Boolean(agent.baseUrl && agent.apiKey && agent.model),
+    agent_model: agent.model || null,
+    telemetry_status: "not_connected",
   };
 }

@@ -31,6 +31,114 @@ function selectedCandidate(planning, candidateId) {
   return planning.candidates.find((candidate) => candidate.id === candidateId) ?? null;
 }
 
+const immutableDeviceFields = ["id", "u_size", "rated_power_w", "real_power_w", "weight_kg", "network_ports"];
+
+function expectedPlacedDevices(requestDevice) {
+  const count = Math.max(1, Number(requestDevice.count || 1));
+  return Array.from({ length: count }, (_, index) => ({
+    ...requestDevice,
+    id: count > 1 ? `${requestDevice.id}-${index + 1}` : requestDevice.id,
+  }));
+}
+
+function preservesFacts(actions, requestDevice) {
+  const expected = expectedPlacedDevices(requestDevice);
+  const placements = actions.filter((action) => action.type === "place_device");
+  if (placements.length !== expected.length) return false;
+
+  return expected.every((device) => {
+    const placement = placements.find((action) => action.device?.id === device.id);
+    return placement && immutableDeviceFields.every((field) => {
+      if (field === "real_power_w") return (placement.device[field] ?? null) === (device[field] ?? null);
+      if (["u_size", "rated_power_w", "weight_kg", "network_ports"].includes(field)) {
+        return Number(placement.device[field]) === Number(device[field]);
+      }
+      return placement.device[field] === device[field];
+    });
+  });
+}
+
+function agentContext(requestDevice, candidates) {
+  return {
+    request: clone(requestDevice),
+    candidates: candidates.map((candidate) => ({
+      id: candidate.id,
+      rack_id: candidate.rack_id,
+      layer_id: candidate.layer_id,
+      risk: candidate.risk,
+      reasons: clone(candidate.reasons),
+      actions: clone(candidate.actions),
+      warnings: clone(candidate.validation.warnings),
+    })),
+  };
+}
+
+async function applyAgentAdjustment({ state, requestDevice, planning, agentGateway }) {
+  const original = planning.candidates[0] ?? null;
+  if (!original || typeof agentGateway?.adjustPlan !== "function") {
+    return { chosen: original, agent_status: agentGateway ? "available" : "not_configured", agent_adjustment: null };
+  }
+
+  let adjustment;
+  try {
+    adjustment = await agentGateway.adjustPlan(agentContext(requestDevice, planning.candidates));
+  } catch (error) {
+    return {
+      chosen: original,
+      agent_status: "degraded",
+      agent_adjustment: { accepted: false, reason_code: error.code ?? "AGENT_UNAVAILABLE", reason: error.message },
+    };
+  }
+
+  const selected = adjustment.candidate_id
+    ? planning.candidates.find((candidate) => candidate.id === adjustment.candidate_id)
+    : null;
+  const actions = adjustment.actions.length > 0 ? adjustment.actions : selected?.actions;
+  if (!actions) {
+    return {
+      chosen: original,
+      agent_status: "healthy",
+      agent_adjustment: { accepted: false, reason_code: "AGENT_CANDIDATE_NOT_FOUND", reason: adjustment.reason },
+    };
+  }
+  if (!preservesFacts(actions, requestDevice)) {
+    return {
+      chosen: original,
+      agent_status: "healthy",
+      agent_adjustment: { accepted: false, reason_code: "AGENT_FACT_MUTATION", reason: adjustment.reason, proposed_actions: clone(actions) },
+    };
+  }
+
+  const validation = evaluateActions(state, actions);
+  if (!validation.allowed) {
+    return {
+      chosen: original,
+      agent_status: "healthy",
+      agent_adjustment: {
+        accepted: false,
+        reason_code: "AGENT_HARD_CONSTRAINT_BLOCKED",
+        reason: adjustment.reason,
+        blockers: clone(validation.blockers),
+        proposed_actions: clone(actions),
+      },
+    };
+  }
+
+  const base = selected ?? original;
+  return {
+    chosen: {
+      ...clone(base),
+      id: adjustment.candidate_id ?? `AGENT-${base.id}`,
+      actions: clone(actions),
+      validation,
+      reasons: [...clone(base.reasons), `Agent调整：${adjustment.reason}`],
+      risk: actions.some((action) => action.type === "move_device") || validation.warnings.length > 0 ? "warning" : "safe",
+    },
+    agent_status: "healthy",
+    agent_adjustment: { accepted: true, reason_code: null, reason: adjustment.reason, proposed_actions: clone(actions) },
+  };
+}
+
 function blockedValidation(message) {
   return {
     allowed: false,
@@ -58,20 +166,51 @@ export function createPlanService({
   repository,
   planner,
   executor,
+  agentGateway = null,
   idFactory = randomUUID,
   now = () => new Date().toISOString(),
 }) {
   async function create(request, actor) {
+    let effectiveRequest = clone(request);
+    let extractionStatus = null;
+    if (request.kind === "natural_language") {
+      if (typeof agentGateway?.extractRequest !== "function") {
+        return { status: "input_required", fallback: "structured_form", agent_status: "not_configured", error_code: "AGENT_NOT_CONFIGURED" };
+      }
+      try {
+        const device = await agentGateway.extractRequest(request.text);
+        effectiveRequest = { kind: "placement", device, natural_language: request.text };
+        extractionStatus = "healthy";
+      } catch (error) {
+        return {
+          status: "input_required",
+          fallback: "structured_form",
+          agent_status: "degraded",
+          error_code: error.code ?? "AGENT_UNAVAILABLE",
+        };
+      }
+    }
+
     const state = repository.read();
-    const planning = request.kind === "placement"
-      ? planner.recommend(state, request.device ?? {}, { limit: request.limit ?? 8 })
-      : { request, candidates: [], rejected_count: 1 };
-    const chosen = selectedCandidate(planning, request.candidate_id);
+    const planning = effectiveRequest.kind === "placement"
+      ? planner.recommend(state, effectiveRequest.device ?? {}, { limit: effectiveRequest.limit ?? 8 })
+      : { request: effectiveRequest, candidates: [], rejected_count: 1 };
+    const preferred = selectedCandidate(planning, effectiveRequest.candidate_id);
+    if (preferred && effectiveRequest.candidate_id) {
+      planning.candidates = [preferred, ...planning.candidates.filter((candidate) => candidate.id !== preferred.id)];
+    }
+    const agentResult = await applyAgentAdjustment({
+      state,
+      requestDevice: effectiveRequest.device ?? {},
+      planning,
+      agentGateway,
+    });
+    const chosen = agentResult.chosen;
     const createdAt = now();
     const plan = {
       id: `PLAN-${idFactory()}`,
-      kind: request.kind,
-      request: clone(request),
+      kind: effectiveRequest.kind,
+      request: clone(effectiveRequest),
       status: "draft",
       timeline: [{ status: "draft", at: createdAt }],
       created_at: createdAt,
@@ -87,6 +226,8 @@ export function createPlanService({
       confirmed_at: null,
       confirmed_by: null,
       execution: null,
+      agent_status: extractionStatus ?? agentResult.agent_status,
+      agent_adjustment: clone(agentResult.agent_adjustment),
     };
 
     transition(plan, "planned", now);

@@ -1,0 +1,156 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createAgentGateway } from "../src/agent/agent-gateway.js";
+import { getAgentConfig, getRuntimeConfig } from "../src/config.js";
+import { createDemoState } from "../src/demo-state.js";
+import { createPlanningEngine } from "../src/planning/planning-engine.js";
+import { createMemoryRepository } from "../src/repositories/state-repository.js";
+import { createPlanService } from "../src/workflows/plan-service.js";
+import { createSimulatedExecutionAdapter } from "../src/workflows/simulated-execution-adapter.js";
+
+const testConfig = {
+  baseUrl: "http://model.test",
+  apiKey: "unit-test-key",
+  model: "unit-test-model",
+  timeoutMs: 100,
+};
+
+function fakeChatCompletion(content, status = 200) {
+  return async (url, options) => {
+    assert.equal(url, "http://model.test/v1/chat/completions");
+    assert.equal(options.headers.authorization, "Bearer unit-test-key");
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+}
+
+test("runtime status never exposes Agent API key or base URL", () => {
+  const env = { AGENT_BASE_URL: "http://private-model", AGENT_API_KEY: "secret-value", AGENT_MODEL: "glm-demo" };
+  const status = getRuntimeConfig(env);
+  const internal = getAgentConfig(env);
+
+  assert.deepEqual(status, { agent_configured: true, agent_model: "glm-demo", telemetry_status: "not_connected" });
+  assert.equal(JSON.stringify(status).includes("secret-value"), false);
+  assert.equal(JSON.stringify(status).includes("private-model"), false);
+  assert.equal(internal.apiKey, "secret-value");
+});
+
+test("Agent extracts a validated structured placement request", async () => {
+  const gateway = createAgentGateway({
+    ...testConfig,
+    fetchImpl: fakeChatCompletion({
+      id: "SRV-NL-01",
+      count: 1,
+      u_size: 4,
+      rated_power_w: 1_800,
+      weight_kg: 32,
+      network_ports: 2,
+      preferred_rack_ids: ["CAB-03"],
+    }),
+  });
+
+  const extracted = await gateway.extractRequest("上架一台4U服务器");
+  assert.equal(extracted.id, "SRV-NL-01");
+  assert.equal(extracted.u_size, 4);
+  assert.deepEqual(extracted.preferred_rack_ids, ["CAB-03"]);
+});
+
+test("Agent rejects unsupported actions in adjusted plans", async () => {
+  const gateway = createAgentGateway({
+    ...testConfig,
+    fetchImpl: fakeChatCompletion({
+      candidate_id: "DIRECT-CAB-03-L02",
+      reason: "降低机柜功率上限",
+      actions: [{ type: "set_rack_capacity", rack_id: "CAB-03", design_power_w: 99_999 }],
+    }),
+  });
+
+  await assert.rejects(
+    () => gateway.adjustPlan({ request: {}, candidates: [] }),
+    (error) => error.code === "AGENT_RESPONSE_INVALID",
+  );
+});
+
+test("Agent maps transport failures to a degradable unavailable error", async () => {
+  const gateway = createAgentGateway({
+    ...testConfig,
+    fetchImpl: async () => {
+      throw new DOMException("timed out", "AbortError");
+    },
+  });
+
+  await assert.rejects(
+    () => gateway.extractRequest("上架服务器"),
+    (error) => error.code === "AGENT_UNAVAILABLE",
+  );
+});
+
+test("plan service rejects Agent attempts to change measured device facts", async () => {
+  const repository = createMemoryRepository(createDemoState());
+  const agentGateway = {
+    async adjustPlan() {
+      return {
+        candidate_id: null,
+        reason: "降低功率以通过校验",
+        actions: [{
+          type: "place_device",
+          rack_id: "CAB-01",
+          layer_id: "L02",
+          device: {
+            id: "FACT-GUARD",
+            u_size: 2,
+            rated_power_w: 100,
+            real_power_w: null,
+            weight_kg: 20,
+            network_ports: 2,
+          },
+        }],
+      };
+    },
+  };
+  const service = createPlanService({
+    repository,
+    planner: createPlanningEngine(),
+    executor: createSimulatedExecutionAdapter(),
+    agentGateway,
+  });
+  const plan = await service.create({
+    kind: "placement",
+    device: {
+      id: "FACT-GUARD",
+      count: 1,
+      u_size: 2,
+      rated_power_w: 8_000,
+      real_power_w: null,
+      weight_kg: 20,
+      network_ports: 2,
+      preferred_rack_ids: ["CAB-01"],
+    },
+  }, "planner");
+
+  assert.equal(plan.agent_adjustment.accepted, false);
+  assert.equal(plan.agent_adjustment.reason_code, "AGENT_FACT_MUTATION");
+  assert.equal(plan.actions.find((action) => action.type === "place_device").device.rated_power_w, 8_000);
+  assert.equal(plan.validation.allowed, true);
+});
+
+test("natural-language failure requests the structured form without fabricating a plan", async () => {
+  const repository = createMemoryRepository(createDemoState());
+  const service = createPlanService({
+    repository,
+    planner: createPlanningEngine(),
+    executor: createSimulatedExecutionAdapter(),
+    agentGateway: { async extractRequest() { throw Object.assign(new Error("offline"), { code: "AGENT_UNAVAILABLE" }); } },
+  });
+
+  const result = await service.create({ kind: "natural_language", text: "帮我上架" }, "planner");
+  assert.deepEqual(result, {
+    status: "input_required",
+    fallback: "structured_form",
+    agent_status: "degraded",
+    error_code: "AGENT_UNAVAILABLE",
+  });
+  assert.equal(repository.read().plans.length, 0);
+});

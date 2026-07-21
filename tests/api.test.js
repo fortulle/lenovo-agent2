@@ -38,24 +38,30 @@ test("API exposes power topology, network topology, and cabinets", async () => {
   });
 });
 
-test("API reports external API key status without exposing the key", async () => {
-  const previous = process.env.DATACENTER_API_KEY;
-  process.env.DATACENTER_API_KEY = "test-secret-value";
+test("API reports Agent status without exposing key or private base URL", async () => {
+  const previous = {
+    baseUrl: process.env.AGENT_BASE_URL,
+    apiKey: process.env.AGENT_API_KEY,
+    model: process.env.AGENT_MODEL,
+  };
+  process.env.AGENT_BASE_URL = "http://private-model.test";
+  process.env.AGENT_API_KEY = "test-secret-value";
+  process.env.AGENT_MODEL = "test-model";
 
   try {
     await withServer(async (baseUrl) => {
       const status = await request(baseUrl, "/api/config/status");
 
       assert.equal(status.response.status, 200);
-      assert.equal(status.body.external_api_configured, true);
-      assert.equal(status.body.external_api_source, "DATACENTER_API_KEY");
+      assert.equal(status.body.agent_configured, true);
+      assert.equal(status.body.agent_model, "test-model");
       assert.equal(JSON.stringify(status.body).includes("test-secret-value"), false);
+      assert.equal(JSON.stringify(status.body).includes("private-model.test"), false);
     });
   } finally {
-    if (previous === undefined) {
-      delete process.env.DATACENTER_API_KEY;
-    } else {
-      process.env.DATACENTER_API_KEY = previous;
+    for (const [name, value] of [["AGENT_BASE_URL", previous.baseUrl], ["AGENT_API_KEY", previous.apiKey], ["AGENT_MODEL", previous.model]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
   }
 });
