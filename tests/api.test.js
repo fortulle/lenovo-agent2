@@ -71,7 +71,7 @@ test("API precheck returns warnings and blockers in stable JSON", async () => {
             cabinet_id: "CAB-12",
             layer_id: "CAB-12-L02",
             u_size: 4,
-            power_w: 8200,
+            power_w: 16000,
             weight_kg: 50,
             network_ports: 2,
           },
@@ -81,7 +81,7 @@ test("API precheck returns warnings and blockers in stable JSON", async () => {
 
     assert.equal(warning.response.status, 200);
     assert.equal(warning.body.allowed, true);
-    assert.ok(warning.body.warnings.some((item) => item.code === "PDU_LOAD_HIGH"));
+    assert.ok(warning.body.warnings.some((item) => item.code === "RACK_POWER_HIGH"));
 
     const blocked = await request(baseUrl, "/api/deploy/precheck", {
       method: "POST",
@@ -101,7 +101,7 @@ test("API precheck returns warnings and blockers in stable JSON", async () => {
     });
 
     assert.equal(blocked.body.allowed, false);
-    assert.ok(blocked.body.blockers.some((item) => item.code === "CABINET_POWER_EXCEEDED"));
+    assert.ok(blocked.body.blockers.some((item) => item.code === "RACK_POWER_EXCEEDED"));
   });
 });
 

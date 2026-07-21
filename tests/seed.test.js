@@ -1,47 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createDemoState } from "../src/demo-state.js";
 
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const readJson = (name) => JSON.parse(readFileSync(join(root, "data", name), "utf8"));
+test("seed topology contains verified room, power, and network facts", () => {
+  const state = createDemoState();
 
-test("seed topology contains room, power branches, network core, and access switches", () => {
-  const topology = readJson("topology.json");
-
-  assert.equal(topology.room.id, "ROOM-01");
-  assert.equal(topology.room.server_power_limit_w, 200000);
-  assert.deepEqual(
-    topology.power_branches.map((branch) => branch.id),
-    ["PBR-LEFT", "PBR-RIGHT"],
-  );
-  assert.equal(topology.network.core.id, "CORE-01");
-  assert.equal(topology.network.access_switches.length, 10);
-  assert.equal(topology.network.access_switches[0].uplink, "10Gx2");
-  assert.equal(topology.network.access_switches[0].downlink, "1Gx48");
+  assert.equal(state.room.id, "L5-A2-08");
+  assert.deepEqual(state.power_sources.map((source) => source.id), ["JG1", "JG2", "KT1"]);
+  assert.equal(state.topology.network.core.id, "CORE-01");
+  assert.equal(state.topology.network.access_switches.length, 10);
+  assert.equal(state.topology.redundancy.status, "unverified");
 });
 
-test("seed cabinets map all strong and weak topology identifiers", () => {
-  const cabinets = readJson("cabinets.json");
-  const ids = cabinets.map((cabinet) => cabinet.id);
+test("seed racks map all strong and weak topology identifiers", () => {
+  const state = createDemoState();
+  const ids = state.racks.map((rack) => rack.id);
 
-  assert.equal(cabinets.length, 22);
+  assert.equal(state.racks.length, 22);
   assert.ok(ids.includes("CAB-01"));
   assert.ok(ids.includes("CAB-20"));
-  assert.ok(ids.includes("NET-01"));
-  assert.ok(ids.includes("NET-02"));
-  assert.equal(cabinets.find((cabinet) => cabinet.id === "CAB-01").power_branch_id, "PBR-LEFT");
-  assert.equal(cabinets.find((cabinet) => cabinet.id === "CAB-20").network_access_switch_id, "ASW-10");
+  assert.ok(ids.includes("CAB-21"));
+  assert.ok(ids.includes("CAB-22"));
+  assert.equal(state.racks.find((rack) => rack.id === "CAB-01").source_id, "JG1");
+  assert.equal(state.racks.find((rack) => rack.id === "CAB-20").network_switch_id, "ASW-10");
 });
 
-test("each access switch serves exactly two 1Gx24 server cabinets", () => {
-  const topology = readJson("topology.json");
-  const cabinets = readJson("cabinets.json").filter((cabinet) => cabinet.role !== "network");
+test("each access switch serves exactly two server racks with 24-port limits", () => {
+  const state = createDemoState();
+  const serverRacks = state.racks.filter((rack) => rack.role === "server");
 
-  for (const accessSwitch of topology.network.access_switches) {
-    const connected = cabinets.filter((cabinet) => cabinet.network_access_switch_id === accessSwitch.id);
+  for (const accessSwitch of state.topology.network.access_switches) {
+    const connected = serverRacks.filter((rack) => rack.network_switch_id === accessSwitch.id);
     assert.equal(connected.length, 2);
-    assert.equal(connected.reduce((sum, cabinet) => sum + cabinet.network_ports_required, 0), 48);
+    assert.equal(connected.reduce((sum, rack) => sum + rack.network_port_limit, 0), 48);
   }
 });
