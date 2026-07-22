@@ -71,6 +71,29 @@ test("Agent extracts a validated structured placement request", async () => {
   assert.deepEqual(extracted.preferred_rack_ids, ["CAB-03"]);
 });
 
+test("Agent treats a Base URL ending in v1 as the complete inference endpoint", async () => {
+  let requestedUrl;
+  const gateway = createAgentGateway({
+    ...testConfig,
+    baseUrl: "https://model.test/v1/",
+    fetchImpl: async (url) => {
+      requestedUrl = url;
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        answer: "ok",
+        evidence: [],
+        intent: { type: "answer" },
+      }) } }] }));
+    },
+  });
+
+  await gateway.answerAssistant({
+    message: "status",
+    history: [],
+    context: { entity_index: [], site: {} },
+  });
+  assert.equal(requestedUrl, "https://model.test/v1");
+});
+
 test("Agent rejects unsupported actions in adjusted plans", async () => {
   const gateway = createAgentGateway({
     ...testConfig,
@@ -85,6 +108,31 @@ test("Agent rejects unsupported actions in adjusted plans", async () => {
     () => gateway.adjustPlan({ request: {}, candidates: [] }),
     (error) => error.code === "AGENT_RESPONSE_INVALID",
   );
+});
+
+test("Agent accepts bounded planning weights and alternatives", async () => {
+  let requestBody;
+  const gateway = createAgentGateway({
+    ...testConfig,
+    fetchImpl: async (url, options) => {
+      assert.equal(url, "http://model.test/v1/chat/completions");
+      requestBody = JSON.parse(options.body);
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        candidate_id: "DIRECT-1",
+        reason: "Preserve database locality",
+        weight_multipliers: { business: 1.5 },
+        alternatives: [],
+      }) } }] }));
+    },
+  });
+
+  const result = await gateway.adjustPlan({ request: {}, candidates: [{ id: "DIRECT-1" }] });
+  assert.equal(result.weight_multipliers.business, 1.5);
+  assert.deepEqual(result.alternatives, []);
+  assert.match(requestBody.messages[0].content, /weight_multipliers/);
+  assert.deepEqual(gateway.describe(), { model: "unit-test-model" });
+  assert.equal(JSON.stringify(gateway.describe()).includes("unit-test-key"), false);
+  assert.equal(JSON.stringify(gateway.describe()).includes("model.test"), false);
 });
 
 test("Agent maps transport failures to a degradable unavailable error", async () => {

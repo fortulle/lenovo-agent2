@@ -1,5 +1,8 @@
 import { validateDeviceRequest, validatePlanAdjustment } from "./agent-schema.js";
 import { validateAssistantResponse } from "../assistant/assistant-schema.js";
+import { createDnsAwareFetch } from "./dns-aware-fetch.js";
+
+const defaultFetch = createDnsAwareFetch();
 
 function agentError(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
@@ -29,7 +32,14 @@ function adjustmentMessages(context) {
   return [
     {
       role: "system",
-      content: "你是机房规划Agent。只输出JSON对象，字段为candidate_id,reason,actions。只允许place_device、move_device、set_dividers；不得修改设备测量值、机柜设计容量或规则校验结果。",
+      content: [
+        "你是机房部署规划 Agent，只输出 JSON 对象。",
+        "字段只能是 candidate_id、reason、weight_multipliers、alternatives。",
+        "candidate_id 只能选择输入中的已知候选或 null；alternatives 最多 3 个。",
+        "备选动作只允许 place_device、move_device、set_dividers，并必须包含精确 start_u。",
+        "不得修改设备实测/额定事实、机柜设计容量、状态版本、硬约束结果或动作类型。",
+        "软权重倍率只能处于 0.5 到 2.0。",
+      ].join(" "),
     },
     { role: "user", content: JSON.stringify(context) },
   ];
@@ -50,13 +60,17 @@ function assistantMessages({ message, context, history = [] }) {
   ];
 }
 
-export function createAgentGateway({ baseUrl, apiKey, model, fetchImpl = fetch, timeoutMs = 8_000 }) {
+export function createAgentGateway({ baseUrl, apiKey, model, fetchImpl = defaultFetch, timeoutMs = 8_000 }) {
   if (!baseUrl || !apiKey || !model) throw agentError("AGENT_CONFIG_INVALID", "Agent configuration is incomplete");
+  const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
+  const inferenceUrl = /\/v1$/i.test(normalizedBaseUrl)
+    ? normalizedBaseUrl
+    : `${normalizedBaseUrl}/v1/chat/completions`;
 
   async function complete(messages) {
     let response;
     try {
-      response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
+      response = await fetchImpl(inferenceUrl, {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -84,6 +98,9 @@ export function createAgentGateway({ baseUrl, apiKey, model, fetchImpl = fetch, 
   }
 
   return {
+    describe() {
+      return { model };
+    },
     async extractRequest(text) {
       if (typeof text !== "string" || !text.trim()) throw agentError("AGENT_INPUT_INVALID", "Natural-language request is empty");
       return validateDeviceRequest(await complete(extractionMessages(text.trim())));
