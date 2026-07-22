@@ -9,37 +9,54 @@ import {
 } from "../components.js";
 import { loadDeviceTopology, setRoute } from "../state.js";
 
-function deviceBlock(device) {
+function gridRow(layer, startU, endU) {
+  return `${layer.end_u - endU + 1} / span ${endU - startU + 1}`;
+}
+
+function deviceBlock(device, layer) {
+  const placement = device.placement;
   return h("button", {
     type: "button",
     className: "device-block",
-    style: { "--device-u": device.u_size },
+    style: { gridRow: gridRow(layer, placement.start_u, placement.end_u) },
+    "data-start-u": placement.start_u,
+    "data-end-u": placement.end_u,
     onClick: () => loadDeviceTopology(device.id),
-    "aria-label": `查看服务器 ${device.hostname || device.id}`,
+    "aria-label": `查看服务器 ${device.hostname || device.id}，${device.rack_id}，U${placement.start_u} 至 U${placement.end_u}`,
   }, [
     h("span", { className: "device-name", text: device.hostname || device.id }),
-    h("span", { className: "device-meta", text: `${device.u_size}U · ${formatPower(device.rated_power_w)}` }),
+    h("span", { className: "device-meta", text: `U${placement.start_u}–U${placement.end_u} · ${formatPower(device.rated_power_w)}` }),
   ]);
 }
 
 function rackLayer(layer) {
-  const emptyU = Math.max(0, layer.usable_u - layer.used_u);
-  return h("section", { className: "rack-layer", "data-layer-id": layer.id }, [
-    h("div", { className: "u-axis" }, [
-      h("strong", { text: `U${String(layer.end_u).padStart(2, "0")}` }),
-      h("span", { text: layer.id }),
-      h("strong", { text: `U${String(layer.start_u).padStart(2, "0")}` }),
+  const ticks = Array.from({ length: layer.capacity_u }, (_, index) => layer.end_u - index);
+  return h("section", {
+    className: "rack-layer",
+    "data-layer-id": layer.id,
+    style: { "--layer-u-count": layer.capacity_u },
+  }, [
+    h("div", { className: "layer-title" }, [
+      h("span", { text: `${layer.id} · U${layer.start_u}–U${layer.end_u}` }),
+      h("span", { text: `已用 ${layer.used_u}U · 连续空闲 ${Math.max(0, ...layer.free_intervals.map((item) => item.size_u))}U` }),
     ]),
-    h("div", { className: "layer-body" }, [
-      h("div", { className: "layer-title" }, [
-        h("span", { text: `${layer.id} · ${layer.capacity_u}U` }),
-        h("span", { text: `可用余量 ${emptyU}U` }),
-      ]),
-      h("div", { className: "device-stack" }, [
-        ...layer.devices.map(deviceBlock),
-        emptyU ? h("div", { className: "u-empty", style: { "--empty-u": emptyU }, text: `空闲 ${emptyU}U` }) : null,
-        h("div", { className: "u-reserve", style: { "--reserve-u": layer.reserve_u }, text: `预留 ${layer.reserve_u}U / 本层一次` }),
-      ]),
+    h("div", { className: "u-axis", "aria-hidden": "true" }, ticks.map((u) => h("span", { text: `U${String(u).padStart(2, "0")}` }))),
+    h("div", { className: "device-grid" }, [
+      ...layer.free_intervals.map((interval) => h("div", {
+        className: "u-empty",
+        style: { gridRow: gridRow(layer, interval.start_u, interval.end_u) },
+        "data-start-u": interval.start_u,
+        "data-end-u": interval.end_u,
+        text: interval.size_u > 1 ? `空闲 U${interval.start_u}–U${interval.end_u}` : `空闲 U${interval.start_u}`,
+      })),
+      ...layer.devices.map((device) => deviceBlock(device, layer)),
+      h("div", {
+        className: "u-reserve",
+        style: { gridRow: gridRow(layer, layer.reserve_start_u, layer.reserve_end_u) },
+        "data-start-u": layer.reserve_start_u,
+        "data-end-u": layer.reserve_end_u,
+        text: `预留 U${layer.reserve_start_u}–U${layer.reserve_end_u} / 本层一次`,
+      }),
     ]),
   ]);
 }
@@ -62,7 +79,7 @@ function deviceDrawer(topology) {
     ]),
     detailList([
       ["资产编号", device.asset_id], ["设备型号", device.model], ["序列号", device.serial],
-      ["机柜 / 层", `${device.rack_id} / ${device.layer_id}`], ["设备高度", device.u_size, "demo"],
+      ["机柜 / 层", `${device.rack_id} / ${device.layer_id}`], ["U 位", `U${device.start_u}–U${device.start_u + device.u_size - 1}`], ["设备高度", device.u_size, "demo"],
       ["额定功率", formatPower(device.rated_power_w), "demo"], ["实时功率", device.real_power_w === null ? "未接入" : formatPower(device.real_power_w), device.real_power_w === null ? "unknown" : "telemetry"],
       ["重量", `${device.weight_kg} kg`], ["网络端口", device.network_ports], ["IP / VLAN", `${device.ip} / ${device.vlan}`],
       ["PDU 出线", pdu?.label], ["交换机端口", access ? `${access.id} / ${access.details.switch_port}` : null],

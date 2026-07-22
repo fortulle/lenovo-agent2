@@ -34,6 +34,11 @@ test("V0.2 API exposes room, capacity, rack layers, devices, and topology", asyn
     assert.equal(rack.body.layers[0].id, "L01");
     assert.equal(rack.body.layers[0].usable_u, 10);
     assert.equal(device.body.hostname, "gpu-demo-01");
+    assert.equal(device.body.start_u, 1);
+    const rackDevice = rack.body.devices.find((item) => item.id === "SRV-DEMO-10U");
+    assert.equal(rackDevice.placement.start_u, rackDevice.start_u);
+    assert.ok(rack.body.layers.every((layer) => Array.isArray(layer.free_intervals)));
+    assert.ok(rack.body.layers.every((layer) => Number.isInteger(layer.reserve_start_u)));
     assert.equal(topology.body.redundancy, "unverified");
   });
 });

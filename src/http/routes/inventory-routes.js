@@ -1,5 +1,5 @@
 import { capacitySnapshot } from "../../domain/capacity.js";
-import { deriveLayers, packDevices } from "../../domain/rack-layout.js";
+import { deriveLayers, freeIntervals, packDevices } from "../../domain/rack-layout.js";
 import { getRuntimeConfig } from "../../config.js";
 
 function notFound(code, message, details = {}) {
@@ -13,9 +13,11 @@ async function rackDetail(state, rack, telemetryProvider) {
   const enrichedDevices = devices.map((device) => ({ ...device, placement: placementByDevice.get(device.id) ?? null }));
   const capacity = capacitySnapshot(state, rack.id);
   const telemetry = await telemetryProvider.rackPower(rack.id);
+  const intervals = freeIntervals(rack, devices);
   const layers = deriveLayers(rack).map((layer) => ({
     ...layer,
     used_u: capacity.layers.find((item) => item.id === layer.id).used_u,
+    free_intervals: intervals.filter((interval) => interval.layer_id === layer.id),
     devices: enrichedDevices.filter((device) => device.layer_id === layer.id),
   }));
 

@@ -27,7 +27,15 @@ test("frontend is split into safe API, state, component, overview, and rack modu
   assert.match(read("public/js/api.js"), /class ApiError/);
   assert.match(read("public/js/state.js"), /export function setRoute/);
   assert.match(read("public/js/views/overview.js"), /data-rack-id/);
-  assert.match(read("public/js/views/rack-detail.js"), /reserve_u/);
+  assert.match(read("public/js/views/rack-detail.js"), /reserve_start_u/);
+});
+
+test("rack detail renders fixed devices, physical holes, and reserved intervals", () => {
+  const rack = read("public/js/views/rack-detail.js");
+  assert.match(rack, /data-start-u/);
+  assert.match(rack, /free_intervals/);
+  assert.match(rack, /reserve_start_u/);
+  assert.doesNotMatch(rack, /\.innerHTML/);
 });
 
 test("frontend source contains no legacy mojibake and avoids raw server-data HTML", () => {
