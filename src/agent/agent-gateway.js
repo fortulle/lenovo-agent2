@@ -1,4 +1,5 @@
 import { validateDeviceRequest, validatePlanAdjustment } from "./agent-schema.js";
+import { validateAssistantResponse } from "../assistant/assistant-schema.js";
 
 function agentError(code, message, details = {}) {
   return Object.assign(new Error(message), { code, ...details });
@@ -31,6 +32,21 @@ function adjustmentMessages(context) {
       content: "你是机房规划Agent。只输出JSON对象，字段为candidate_id,reason,actions。只允许place_device、move_device、set_dividers；不得修改设备测量值、机柜设计容量或规则校验结果。",
     },
     { role: "user", content: JSON.stringify(context) },
+  ];
+}
+
+function assistantMessages({ message, context, history = [] }) {
+  const safeHistory = history
+    .filter((item) => ["user", "assistant"].includes(item?.role) && typeof item.content === "string")
+    .slice(-40)
+    .map((item) => ({ role: item.role, content: item.content.slice(0, 4_000) }));
+  return [
+    {
+      role: "system",
+      content: "你是机房全站助手。只输出JSON对象，字段为answer,evidence,intent。只能引用context.entity_index中的实体；只能使用answer、navigate、propose_placement、propose_remediation意图；不得执行计划、修改设备事实、修改机柜设计容量或改写规则结果。信息不足时用answer说明缺少字段。",
+    },
+    ...safeHistory,
+    { role: "user", content: JSON.stringify({ message, context }) },
   ];
 }
 
@@ -74,6 +90,17 @@ export function createAgentGateway({ baseUrl, apiKey, model, fetchImpl = fetch, 
     },
     async adjustPlan(context) {
       return validatePlanAdjustment(await complete(adjustmentMessages(context)));
+    },
+    async answerAssistant(input) {
+      const entityIndex = Array.isArray(input?.context?.entity_index)
+        ? input.context.entity_index
+        : [];
+      const entityIds = new Set(entityIndex.map((item) => item.id));
+      const entityTypes = new Map(entityIndex.map((item) => [item.id, item.type]));
+      return validateAssistantResponse(
+        await complete(assistantMessages(input)),
+        { entityIds, entityTypes },
+      );
     },
     async health() {
       try {

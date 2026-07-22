@@ -101,6 +101,28 @@ test("Agent maps transport failures to a degradable unavailable error", async ()
   );
 });
 
+test("Agent returns a validated whole-site assistant answer", async () => {
+  const gateway = createAgentGateway({
+    ...testConfig,
+    fetchImpl: fakeChatCompletion({
+      answer: "CAB-09 额定功率仍在设计容量内。",
+      evidence: [{ type: "rack", id: "CAB-09" }],
+      intent: { type: "answer" },
+    }),
+  });
+  const result = await gateway.answerAssistant({
+    message: "CAB-09 容量如何？",
+    history: [],
+    context: {
+      entity_index: [{ type: "rack", id: "CAB-09" }],
+      site: { racks: [] },
+    },
+  });
+
+  assert.equal(result.evidence[0].id, "CAB-09");
+  assert.equal(result.intent.type, "answer");
+});
+
 test("plan service rejects Agent attempts to change measured device facts", async () => {
   const repository = createMemoryRepository(createDemoState());
   const agentGateway = {
