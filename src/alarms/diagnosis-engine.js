@@ -84,7 +84,13 @@ export function createDiagnosisEngine({
 
   function remediationActions(alarm) {
     if (alarm.scenario === "power_high") {
-      return [{ type: "move_device", device_id: "DEMO-ALARM-POWER", rack_id: "CAB-12", layer_id: "L02" }];
+      return [{
+        type: "move_device",
+        device_id: "DEMO-ALARM-POWER",
+        rack_id: "CAB-12",
+        layer_id: "L04",
+        start_u: 33,
+      }];
     }
     if (alarm.scenario === "collector_offline") {
       return [{ type: "set_service_health", service: "collector", status: "healthy" }];

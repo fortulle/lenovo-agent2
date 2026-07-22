@@ -1,5 +1,5 @@
-import { evaluateActions } from "../domain/constraint-engine.js";
-import { deriveLayers } from "../domain/rack-layout.js";
+import { applyActions, evaluateActions } from "../domain/constraint-engine.js";
+import { deriveLayers, freeIntervals } from "../domain/rack-layout.js";
 
 function normalizeRequest(request = {}) {
   return {
@@ -15,25 +15,46 @@ function normalizeRequest(request = {}) {
   };
 }
 
-function deviceFor(request, index) {
+function deviceFor(request, index, startU) {
   const suffix = request.count > 1 ? `-${index + 1}` : "";
   return {
     ...structuredClone(request),
     id: `${request.id}${suffix}`,
     count: undefined,
     preferred_rack_ids: undefined,
+    start_u: startU,
     status: "pending",
     data_source: "demo",
   };
 }
 
-function placementActions(request, rackId, layerId) {
-  return Array.from({ length: request.count }, (_, index) => ({
-    type: "place_device",
-    rack_id: rackId,
-    layer_id: layerId,
-    device: deviceFor(request, index),
-  }));
+function placementActions(state, request, rackId, layerId, prefixActions = []) {
+  let projected = prefixActions.length ? applyActions(state, prefixActions) : structuredClone(state);
+  const actions = [];
+  for (let index = 0; index < request.count; index += 1) {
+    const rack = projected.racks.find((item) => item.id === rackId);
+    const devices = projected.devices.filter((device) => device.rack_id === rackId && device.status !== "cancelled");
+    let interval = null;
+    try {
+      interval = freeIntervals(rack, devices)
+        .find((item) => item.layer_id === layerId && item.size_u >= request.u_size) ?? null;
+    } catch {
+      interval = null;
+    }
+    const layer = deriveLayers(rack).find((item) => item.id === layerId);
+    const startU = interval?.start_u ?? layer?.start_u ?? 1;
+    const device = deviceFor(request, index, startU);
+    const action = {
+      type: "place_device",
+      rack_id: rackId,
+      layer_id: layerId,
+      start_u: startU,
+      device,
+    };
+    actions.push(action);
+    projected = applyActions(projected, [action]);
+  }
+  return actions;
 }
 
 function remainingU(validation, rackId) {
@@ -84,7 +105,7 @@ function directCandidates(state, request, validator) {
   const candidates = [];
   for (const rack of state.racks.filter((item) => item.role === "server")) {
     for (const layer of allowedLayers(rack, request)) {
-      const actions = placementActions(request, rack.id, layer.id);
+      const actions = placementActions(state, request, rack.id, layer.id);
       candidates.push(candidate({
         id: `DIRECT-${rack.id}-${layer.id}`,
         state,
@@ -124,7 +145,9 @@ function dividerCandidates(state, request, validator) {
       if (!dividersU || dividersU.every((value, index) => value === rack.dividers_u[index])) continue;
       const actions = [
         { type: "set_dividers", rack_id: rack.id, dividers_u: dividersU },
-        ...placementActions(request, rack.id, layerId),
+        ...placementActions(state, request, rack.id, layerId, [
+          { type: "set_dividers", rack_id: rack.id, dividers_u: dividersU },
+        ]),
       ];
       candidates.push(candidate({
         id: `DIVIDER-${rack.id}-${layerId}-${dividersU.join("-")}`,
@@ -152,9 +175,27 @@ function migrationCandidates(state, request, validator) {
       for (const movable of movableDevices) {
         for (const destinationRack of serverRacks.filter((rack) => rack.id !== targetRack.id)) {
           for (const destinationLayer of allowedLayers(destinationRack, { ...request, u_size: movable.u_size, count: 1 })) {
+            let destinationInterval;
+            try {
+              destinationInterval = freeIntervals(
+                destinationRack,
+                state.devices.filter((device) => device.rack_id === destinationRack.id && device.status !== "cancelled"),
+              ).find((item) => item.layer_id === destinationLayer.id && item.size_u >= movable.u_size);
+            } catch {
+              destinationInterval = null;
+            }
+            if (!destinationInterval) continue;
+            const moveAction = {
+              type: "move_device",
+              device_id: movable.id,
+              rack_id: destinationRack.id,
+              layer_id: destinationLayer.id,
+              start_u: destinationInterval.start_u,
+            };
+            const movedState = applyActions(state, [moveAction]);
             const actions = [
-              { type: "move_device", device_id: movable.id, rack_id: destinationRack.id, layer_id: destinationLayer.id },
-              ...placementActions(request, targetRack.id, targetLayer.id),
+              moveAction,
+              ...placementActions(movedState, request, targetRack.id, targetLayer.id),
             ];
             const planned = candidate({
               id: `MIGRATE-${movable.id}-${destinationRack.id}-${destinationLayer.id}`,

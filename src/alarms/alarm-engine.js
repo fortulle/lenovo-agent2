@@ -48,6 +48,7 @@ export function createAlarmEngine({ repository, idFactory = randomUUID, now = ()
           serial: "DEMO-ALARM-SN",
           rack_id: "CAB-01",
           layer_id: "L02",
+          start_u: 13,
           u_size: 2,
           rated_power_w: 8_200,
           real_power_w: null,
@@ -55,6 +56,9 @@ export function createAlarmEngine({ repository, idFactory = randomUUID, now = ()
           network_ports: 1,
           business: "报警闭环演示",
           owner: "机房运维",
+          movable: true,
+          criticality: "normal",
+          maintenance_window: "Saturday 02:00-04:00",
           status: "running",
           data_source: "demo",
         });

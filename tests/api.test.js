@@ -52,10 +52,10 @@ test("compatibility precheck and recommendation use V0.2 deterministic rules", a
       body: {
         servers: [{
           id: "SRV-API-PRECHECK",
-          cabinet_id: "CAB-12",
-          layer_id: "CAB-12-L02",
+          cabinet_id: "CAB-01",
+          layer_id: "CAB-01-L02",
           u_size: 4,
-          power_w: 16_000,
+          power_w: 5_600,
           weight_kg: 50,
           network_ports: 2,
         }],

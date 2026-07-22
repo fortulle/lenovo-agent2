@@ -27,7 +27,7 @@ test("assistant context covers the whole site and resolves the selected rack", (
   assert.equal(context.state_version, 1);
   assert.equal(context.site.room.id, "L5-A2-08");
   assert.equal(context.site.racks.length, 22);
-  assert.equal(context.site.devices.length, 3);
+  assert.equal(context.site.devices.length, 100);
   assert.equal(context.ui_context.current_entity.id, "CAB-09");
   assert.ok(context.entity_index.some((item) => item.type === "device" && item.id === "SRV-DEMO-10U"));
   assert.ok(context.site.links["SRV-DEMO-10U"].power.length > 0);

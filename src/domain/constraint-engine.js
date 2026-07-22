@@ -30,6 +30,7 @@ export function applyActions(state, actions) {
         ...structuredClone(action.device),
         rack_id: action.rack_id,
         layer_id: action.layer_id,
+        start_u: Number(action.start_u ?? action.device?.start_u),
       });
       continue;
     }
@@ -40,6 +41,7 @@ export function applyActions(state, actions) {
       if (!device) throw actionError("DEVICE_NOT_FOUND", `Device does not exist: ${action.device_id}`, { device_id: action.device_id });
       device.rack_id = action.rack_id;
       device.layer_id = action.layer_id;
+      device.start_u = Number(action.start_u);
       continue;
     }
 
@@ -86,17 +88,29 @@ function snapshots(state, rackIds) {
   return Object.fromEntries(
     rackIds
       .filter((rackId) => state.racks.some((rack) => rack.id === rackId))
-      .map((rackId) => [rackId, capacitySnapshot(state, rackId)]),
+      .map((rackId) => {
+        try {
+          return [rackId, capacitySnapshot(state, rackId)];
+        } catch (error) {
+          return [rackId, {
+            rack_id: rackId,
+            invalid: true,
+            error_code: error.code ?? "LAYOUT_INVALID",
+          }];
+        }
+      }),
   );
 }
 
 function validateRack(state, rack, blockers, warnings) {
   const devices = state.devices.filter((device) => device.rack_id === rack.id && device.status !== "cancelled");
+  let layoutValid = true;
 
   try {
     deriveLayers(rack);
     packDevices(rack, devices);
   } catch (error) {
+    layoutValid = false;
     blockers.push(issue(error.code ?? "LAYOUT_INVALID", error.layer_id ?? rack.id, error.message, "blocker", {
       rack_id: rack.id,
       layer_id: error.layer_id ?? null,
@@ -123,6 +137,8 @@ function validateRack(state, rack, blockers, warnings) {
     }
   }
 
+  if (!layoutValid) return;
+
   const capacity = capacitySnapshot(state, rack.id);
   if (capacity.rated_power_used_w > capacity.design_power_w) {
     blockers.push(issue("RACK_POWER_EXCEEDED", rack.id, `${rack.id} rated power exceeds its design limit`, "blocker", capacity));
@@ -143,6 +159,51 @@ function validateRack(state, rack, blockers, warnings) {
   }
 }
 
+function validateMoveEligibility(state, actions, blockers) {
+  for (const action of actions.filter((item) => item.type === "move_device")) {
+    const device = state.devices.find((item) => item.id === action.device_id);
+    if (!device) continue;
+    if (!device.movable) {
+      blockers.push(issue("DEVICE_MOVE_NOT_ALLOWED", device.id, `${device.id} is not eligible for migration`, "blocker", {
+        device_id: device.id,
+      }));
+    }
+    if (device.criticality === "critical") {
+      blockers.push(issue("DEVICE_CRITICAL", device.id, `${device.id} is critical and cannot be migrated`, "blocker", {
+        device_id: device.id,
+      }));
+    }
+    if (!device.maintenance_window) {
+      blockers.push(issue("MAINTENANCE_WINDOW_REQUIRED", device.id, `${device.id} has no migration maintenance window`, "blocker", {
+        device_id: device.id,
+      }));
+    }
+  }
+}
+
+function validateReplicaDomains(state, blockers) {
+  const groups = new Map();
+  for (const device of state.devices.filter((item) => item.status !== "cancelled" && item.replica_group)) {
+    groups.set(device.replica_group, [...(groups.get(device.replica_group) ?? []), device]);
+  }
+  for (const [group, devices] of groups) {
+    for (let left = 0; left < devices.length; left += 1) {
+      for (let right = left + 1; right < devices.length; right += 1) {
+        const leftRack = state.racks.find((rack) => rack.id === devices[left].rack_id);
+        const rightRack = state.racks.find((rack) => rack.id === devices[right].rack_id);
+        if (!leftRack || !rightRack) continue;
+        if (leftRack.source_id === rightRack.source_id || leftRack.network_switch_id === rightRack.network_switch_id) {
+          blockers.push(issue("REPLICA_FAULT_DOMAIN_CONFLICT", group, `${group} shares a power or network fault domain`, "blocker", {
+            device_ids: [devices[left].id, devices[right].id],
+            source_ids: [leftRack.source_id, rightRack.source_id],
+            switch_ids: [leftRack.network_switch_id, rightRack.network_switch_id],
+          }));
+        }
+      }
+    }
+  }
+}
+
 export function evaluateActions(state, actions = []) {
   const blockers = [];
   const warnings = [];
@@ -150,16 +211,36 @@ export function evaluateActions(state, actions = []) {
   const before = snapshots(state, rackIds);
   let projectedState;
 
+  validateMoveEligibility(state, actions, blockers);
+  if (blockers.length > 0) {
+    return {
+      allowed: false,
+      blockers,
+      warnings,
+      before,
+      after: before,
+      projected_devices: structuredClone(state.devices),
+    };
+  }
+
   try {
     projectedState = applyActions(state, actions);
   } catch (error) {
     blockers.push(issue(error.code ?? "ACTION_INVALID", error.rack_id ?? error.device_id ?? "request", error.message));
-    return { allowed: false, blockers, warnings, before, after: before };
+    return {
+      allowed: false,
+      blockers,
+      warnings,
+      before,
+      after: before,
+      projected_devices: structuredClone(state.devices),
+    };
   }
 
   for (const rack of projectedState.racks) {
     validateRack(projectedState, rack, blockers, warnings);
   }
+  validateReplicaDomains(projectedState, blockers);
 
   return {
     allowed: blockers.length === 0,
@@ -167,5 +248,6 @@ export function evaluateActions(state, actions = []) {
     warnings,
     before,
     after: snapshots(projectedState, rackIds),
+    projected_devices: structuredClone(projectedState.devices),
   };
 }

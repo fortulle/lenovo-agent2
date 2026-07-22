@@ -17,7 +17,14 @@ function request(overrides = {}) {
 }
 
 test("planner puts a 10U server in L01", () => {
-  const result = createPlanningEngine().recommend(createDemoState(), request({ id: "GPU-10U", u_size: 10, rated_power_w: 3_500 }));
+  const state = createDemoState();
+  state.devices = state.devices.filter((device) => device.rack_id !== "CAB-01");
+  const result = createPlanningEngine().recommend(state, request({
+    id: "GPU-10U",
+    u_size: 10,
+    rated_power_w: 3_500,
+    preferred_rack_ids: ["CAB-01"],
+  }));
 
   assert.ok(result.candidates.length > 0);
   assert.equal(result.candidates[0].actions[0].layer_id, "L01");
@@ -42,17 +49,21 @@ test("planner recommends movable dividers for a dense same-rack request", () => 
 
 test("planner marks cross-rack migration as warning risk when every L01 is occupied", () => {
   const state = createDemoState();
-  state.devices = state.devices.filter((device) => device.id !== "SRV-DEMO-10U");
+  state.devices = [];
   for (let number = 1; number <= 20; number += 1) {
     state.devices.push({
       id: `L01-FILLER-${number}`,
       rack_id: `CAB-${String(number).padStart(2, "0")}`,
       layer_id: "L01",
+      start_u: 1,
       u_size: 2,
       rated_power_w: 100,
       real_power_w: null,
       weight_kg: 5,
       network_ports: 1,
+      movable: number === 1,
+      criticality: "normal",
+      maintenance_window: number === 1 ? "Saturday 02:00-04:00" : null,
       status: "running",
       data_source: "demo",
     });

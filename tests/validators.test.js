@@ -7,7 +7,7 @@ function legacyServer(overrides = {}) {
   return {
     id: "SRV-VALIDATOR",
     cabinet_id: "CAB-15",
-    layer_id: "CAB-15-L02",
+    layer_id: "CAB-15-L03",
     u_size: 2,
     power_w: 600,
     weight_kg: 18,
@@ -21,11 +21,12 @@ test("legacy precheck request passes a small valid placement", () => {
 
   assert.deepEqual(result.blockers, []);
   assert.equal(result.allowed, true);
+  assert.equal(result.projected_devices.find((device) => device.id === "SRV-VALIDATOR").start_u, 27);
 });
 
 test("precheck blocks rack design-power overflow", () => {
   const result = runPrecheck(createDemoState(), {
-    servers: [legacyServer({ id: "SRV-POWER-OVER", cabinet_id: "CAB-09", layer_id: "CAB-09-L01", u_size: 10, power_w: 20_001 })],
+    servers: [legacyServer({ id: "SRV-POWER-OVER", cabinet_id: "CAB-01", layer_id: "CAB-01-L02", power_w: 20_001 })],
   });
 
   assert.ok(result.blockers.some((issue) => issue.code === "RACK_POWER_EXCEEDED"));
@@ -34,7 +35,7 @@ test("precheck blocks rack design-power overflow", () => {
 
 test("precheck warns at 80 percent of rack design power", () => {
   const result = runPrecheck(createDemoState(), {
-    servers: [legacyServer({ id: "SRV-POWER-HIGH", cabinet_id: "CAB-12", power_w: 16_000 })],
+    servers: [legacyServer({ id: "SRV-POWER-HIGH", cabinet_id: "CAB-01", layer_id: "CAB-01-L02", power_w: 5_600 })],
   });
 
   assert.ok(result.warnings.some((issue) => issue.code === "RACK_POWER_HIGH"));
@@ -52,7 +53,7 @@ test("precheck requires 10U devices to use L01", () => {
 
 test("precheck treats rack network-port capacity as a hard constraint", () => {
   const result = runPrecheck(createDemoState(), {
-    servers: [legacyServer({ id: "SRV-NET-OVER", cabinet_id: "CAB-03", layer_id: "CAB-03-L02", network_ports: 25 })],
+    servers: [legacyServer({ id: "SRV-NET-OVER", cabinet_id: "CAB-01", layer_id: "CAB-01-L02", network_ports: 25 })],
   });
 
   assert.ok(result.blockers.some((issue) => issue.code === "RACK_PORTS_EXCEEDED"));
