@@ -1,5 +1,5 @@
 import { emptyState, h, openDialog, panel, showToast, statusBadge } from "../components.js";
-import { resetDemoState, setRoute } from "../state.js";
+import { resetDemoState } from "../state.js";
 
 const actionNames = {
   plan_created: "方案创建",
@@ -14,24 +14,33 @@ const actionNames = {
   demo_state_reset: "演示数据重置",
 };
 
-function navigateEntry(entry) {
-  if (entry.entity_type === "alarm") setRoute("alarms", entry.entity_id);
-  else if (entry.entity_type === "plan") setRoute("agent", entry.entity_id);
-  else setRoute("overview");
-}
-
 function auditTimeline(items) {
   if (!items.length) return emptyState("暂无审计记录", "创建方案、触发报警或执行变更后，记录将按时间显示在这里。");
   return h("ol", { className: "audit-timeline" }, items.map((entry) => h("li", {}, [
     h("span", { className: "timeline-mark", "aria-hidden": "true" }),
-    h("button", { type: "button", className: "audit-entry", onClick: () => navigateEntry(entry) }, [
-      h("div", { className: "audit-entry-head" }, [
-        h("strong", { text: actionNames[entry.action] ?? entry.action }),
-        statusBadge(entry.entity_type, entry.action.includes("failed") ? "danger" : entry.action.includes("resolved") || entry.action.includes("succeeded") ? "ok" : "neutral"),
+    h("details", { className: "audit-entry" }, [
+      h("summary", {}, [
+        h("div", { className: "audit-entry-head" }, [
+          h("strong", { text: actionNames[entry.action] ?? entry.action }),
+          statusBadge(entry.entity_type, entry.action.includes("failed") ? "danger" : entry.action.includes("resolved") || entry.action.includes("succeeded") ? "ok" : "neutral"),
+        ]),
+        h("p", { text: `${entry.entity_id} · 操作人 ${entry.actor}` }),
+        h("time", { datetime: entry.at, text: new Date(entry.at).toLocaleString("zh-CN") }),
       ]),
-      h("p", { text: `${entry.entity_id} · 操作人 ${entry.actor}` }),
-      h("time", { datetime: entry.at, text: new Date(entry.at).toLocaleString("zh-CN") }),
-      h("code", { text: JSON.stringify(entry.details ?? {}) }),
+      h("div", { className: "audit-entry-details" }, [
+        h("dl", {}, [
+          h("div", {}, [h("dt", { text: "记录编号" }), h("dd", { text: entry.id })]),
+          h("div", {}, [h("dt", { text: "对象类型" }), h("dd", { text: entry.entity_type })]),
+          h("div", {}, [h("dt", { text: "对象编号" }), h("dd", { text: entry.entity_id })]),
+          h("div", {}, [h("dt", { text: "动作代码" }), h("dd", { text: entry.action })]),
+          h("div", {}, [h("dt", { text: "操作人" }), h("dd", { text: entry.actor })]),
+          h("div", {}, [h("dt", { text: "时间" }), h("dd", { text: new Date(entry.at).toLocaleString("zh-CN") })]),
+        ]),
+        h("div", { className: "audit-evidence" }, [
+          h("span", { text: "详细证据" }),
+          h("pre", {}, [h("code", { text: JSON.stringify(entry.details ?? {}, null, 2) })]),
+        ]),
+      ]),
     ]),
   ])));
 }

@@ -45,6 +45,22 @@ export function applyActions(state, actions) {
       continue;
     }
 
+    if (action.type === "remove_device") {
+      const index = projected.devices.findIndex((item) => item.id === action.device_id);
+      if (index < 0) throw actionError("DEVICE_NOT_FOUND", `Device does not exist: ${action.device_id}`, { device_id: action.device_id });
+      const device = projected.devices[index];
+      if (action.rack_id && action.rack_id !== device.rack_id) {
+        throw actionError("DEVICE_RACK_MISMATCH", `${device.id} is not installed in ${action.rack_id}`, {
+          device_id: device.id,
+          rack_id: action.rack_id,
+        });
+      }
+      projected.devices.splice(index, 1);
+      projected.power_connections = projected.power_connections.filter((item) => item.device_id !== device.id);
+      projected.network_connections = projected.network_connections.filter((item) => item.device_id !== device.id);
+      continue;
+    }
+
     if (action.type === "set_dividers") {
       const rack = findRack(projected, action.rack_id);
       rack.dividers_u = structuredClone(action.dividers_u);
@@ -76,7 +92,7 @@ function affectedRackIds(state, actions) {
   const ids = new Set();
   for (const action of actions) {
     if (action.rack_id) ids.add(action.rack_id);
-    if (action.type === "move_device") {
+    if (["move_device", "remove_device"].includes(action.type)) {
       const current = state.devices.find((device) => device.id === action.device_id);
       if (current?.rack_id) ids.add(current.rack_id);
     }
@@ -181,6 +197,51 @@ function validateMoveEligibility(state, actions, blockers) {
   }
 }
 
+function validateRemovalEligibility(state, actions, blockers, warnings) {
+  for (const action of actions.filter((item) => item.type === "remove_device")) {
+    const device = state.devices.find((item) => item.id === action.device_id);
+    if (!device) continue;
+    if (!device.movable) {
+      blockers.push(issue("DEVICE_REMOVAL_NOT_ALLOWED", device.id, `${device.id} is not eligible for removal`, "blocker", {
+        device_id: device.id,
+        business_id: device.business_id ?? null,
+      }));
+    }
+    if (device.criticality === "critical") {
+      blockers.push(issue("DEVICE_CRITICAL", device.id, `${device.id} is critical and cannot be removed`, "blocker", {
+        device_id: device.id,
+        business_id: device.business_id ?? null,
+      }));
+    }
+    if (!device.maintenance_window) {
+      blockers.push(issue("MAINTENANCE_WINDOW_REQUIRED", device.id, `${device.id} has no removal maintenance window`, "blocker", {
+        device_id: device.id,
+      }));
+    }
+
+    const replicaPeers = device.replica_group
+      ? state.devices.filter((item) => item.id !== device.id && item.status !== "cancelled" && item.replica_group === device.replica_group)
+      : [];
+    if (device.replica_group && replicaPeers.length === 0) {
+      blockers.push(issue("REPLICA_LAST_MEMBER", device.id, `${device.id} is the last active member of ${device.replica_group}`, "blocker", {
+        device_id: device.id,
+        replica_group: device.replica_group,
+      }));
+    } else if (device.replica_group) {
+      warnings.push(issue("REPLICA_CAPACITY_REVIEW", device.id, `${device.replica_group} will continue with ${replicaPeers.length} active member(s)`, "warning", {
+        device_id: device.id,
+        replica_group: device.replica_group,
+        remaining_device_ids: replicaPeers.map((item) => item.id),
+      }));
+    } else {
+      warnings.push(issue("BUSINESS_REDUNDANCY_UNVERIFIED", device.id, `${device.id} has no verified replica group; confirm business impact before removal`, "warning", {
+        device_id: device.id,
+        business_id: device.business_id ?? null,
+      }));
+    }
+  }
+}
+
 function validateReplicaDomains(state, blockers) {
   const groups = new Map();
   for (const device of state.devices.filter((item) => item.status !== "cancelled" && item.replica_group)) {
@@ -212,6 +273,7 @@ export function evaluateActions(state, actions = []) {
   let projectedState;
 
   validateMoveEligibility(state, actions, blockers);
+  validateRemovalEligibility(state, actions, blockers, warnings);
   if (blockers.length > 0) {
     return {
       allowed: false,

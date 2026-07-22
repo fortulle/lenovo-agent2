@@ -257,6 +257,18 @@ function blockedValidation(message) {
   };
 }
 
+function canonicalizeRemovalRequest(state, request) {
+  if (request.kind !== "removal" || !Array.isArray(request.actions)) return request;
+  return {
+    ...request,
+    actions: request.actions.map((action) => {
+      if (action.type !== "remove_device") return action;
+      const device = state.devices.find((item) => item.id === action.device_id);
+      return device ? { ...action, device: clone(device) } : action;
+    }),
+  };
+}
+
 function replaceInventory(draft, executedState) {
   draft.racks = clone(executedState.racks);
   draft.devices = clone(executedState.devices);
@@ -296,6 +308,7 @@ export function createPlanService({
     }
 
     const state = repository.read();
+    effectiveRequest = canonicalizeRemovalRequest(state, effectiveRequest);
     const strategyId = effectiveRequest.kind === "placement"
       ? effectiveRequest.strategy_id ?? state.settings?.placement?.default_strategy_id ?? "balanced_optimal"
       : null;
@@ -305,7 +318,7 @@ export function createPlanService({
         limit: effectiveRequest.limit ?? 8,
         strategyId,
       });
-    } else if (["alarm_remediation", "change"].includes(effectiveRequest.kind) && Array.isArray(effectiveRequest.actions)) {
+    } else if (["alarm_remediation", "change", "removal"].includes(effectiveRequest.kind) && Array.isArray(effectiveRequest.actions)) {
       const validation = evaluateActions(state, effectiveRequest.actions);
       planning = {
         request: effectiveRequest,
@@ -389,6 +402,8 @@ export function createPlanService({
         at: now(),
         details: {
           status: plan.status,
+          kind: plan.kind,
+          device_ids: plan.actions.map((action) => action.device_id ?? action.device?.id).filter(Boolean),
           risk: plan.risk,
           strategy_id: plan.strategy_id,
           baseline_candidate_id: plan.baseline_candidate_id,
@@ -492,7 +507,12 @@ export function createPlanService({
         action: execution.ok ? "plan_succeeded" : "plan_failed",
         actor,
         at: now(),
-        details: { stages: storedPlan.execution.stages, rolled_back: execution.rolled_back },
+        details: {
+          kind: storedPlan.kind,
+          device_ids: storedPlan.actions.map((action) => action.device_id ?? action.device?.id).filter(Boolean),
+          stages: storedPlan.execution.stages,
+          rolled_back: execution.rolled_back,
+        },
       });
     });
 

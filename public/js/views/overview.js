@@ -9,27 +9,23 @@ import {
   statusBadge,
 } from "../components.js";
 import { setRoute } from "../state.js";
+import { rackRisk } from "../rack-risk.js";
 
 function sum(items, field) {
   return items.reduce((total, item) => total + Number(item[field] || 0), 0);
 }
 
-function rackTone(rack, alarms) {
-  if (alarms.some((alarm) => alarm.status !== "resolved" && alarm.object_id === rack.id)) return "blocker";
-  const ratio = rack.capacity.design_power_w ? rack.capacity.rated_power_used_w / rack.capacity.design_power_w : 0;
-  if (ratio >= 1) return "blocker";
-  if (ratio >= 0.8) return "warning";
-  return "normal";
-}
-
 function rackCard(rack, alarms) {
-  const tone = rackTone(rack, alarms);
+  const risk = rackRisk(rack, alarms);
   const usedU = rack.capacity.used_u;
   const usableU = rack.capacity.usable_u;
   return h("button", {
     type: "button",
-    className: `rack-card rack-${tone}`,
+    className: `rack-card rack-${risk.tone}`,
     "data-rack-id": rack.id,
+    "data-risk-basis": risk.basis,
+    "data-power-ratio": risk.power_ratio.toFixed(3),
+    "data-capacity-ratio": risk.u_ratio.toFixed(3),
     "aria-label": `查看 ${rack.id} 机柜详情`,
     onClick: () => setRoute("rack", rack.id),
   }, [
@@ -40,6 +36,7 @@ function rackCard(rack, alarms) {
     h("span", { className: "rack-role", text: rack.role === "network" ? rack.alias ?? "网络柜" : rack.source_id }),
     h("span", { className: "rack-power", text: `${formatPower(rack.capacity.rated_power_used_w)} / ${formatPower(rack.capacity.design_power_w)}` }),
     h("span", { className: "rack-u", text: `${usedU} / ${usableU}U` }),
+    h("span", { className: "rack-risk", text: `${risk.basis} ${Math.round(risk.ratio * 100)}%` }),
   ]);
 }
 
@@ -54,6 +51,41 @@ function sourceGroup(sourceId, racks, alarms) {
       h("span", { className: "bus-value", text: `${formatPower(used)} / ${formatPower(design)}` }),
     ]),
     h("div", { className: "rack-row" }, items.map((rack) => rackCard(rack, alarms))),
+  ]);
+}
+
+function networkRouteMap(network, racks) {
+  if (!network?.core || !network?.access_switches) {
+    return emptyState("弱电路由数据未接入", "已保留核心、接入交换机与机柜的展示接口。");
+  }
+  const rackById = new Map(racks.map((rack) => [rack.id, rack]));
+  return h("div", { className: "network-route-map" }, [
+    h("button", {
+      type: "button",
+      className: "network-core-node",
+      "aria-label": `查看 ${network.core.id} 弱电链路`,
+      onClick: () => setRoute("topology", network.core.id),
+    }, [
+      h("span", { text: "CORE" }),
+      h("strong", { text: network.core.id }),
+      h("small", { text: network.external_uplink?.label ?? "上联未接入" }),
+    ]),
+    h("div", { className: "network-route-trunk", "aria-hidden": "true" }),
+    h("div", { className: "network-branches" }, network.access_switches.map((item) => h("article", { className: "network-branch" }, [
+      h("button", {
+        type: "button",
+        className: "network-switch-node",
+        "aria-label": `查看 ${item.id} 弱电链路`,
+        onClick: () => setRoute("topology", item.id),
+      }, [h("strong", { text: item.id }), h("small", { text: item.uplink })]),
+      h("span", { className: "network-drop", "aria-hidden": "true" }),
+      h("div", { className: "network-rack-links" }, item.connected_rack_ids.map((rackId) => h("button", {
+        type: "button",
+        className: "network-rack-node",
+        "aria-label": `查看 ${rackId} 弱电链路`,
+        onClick: () => setRoute("topology", rackId),
+      }, [h("strong", { text: rackId }), h("small", { text: rackById.get(rackId)?.source_id ?? "来源未知" })]))),
+    ]))),
   ]);
 }
 
@@ -96,7 +128,7 @@ export function renderOverview(container, state) {
       statusBadge("正常", "ok"),
       statusBadge("容量预警", "warning"),
       statusBadge("阻断/报警", "danger"),
-      h("span", { text: "点击机柜查看 42U、四层和服务器明细" }),
+      h("span", { text: "颜色取 U 位与额定功率中的更高风险；点击查看服务器明细" }),
     ]),
   ]), { kicker: "SINGLE-LINE FLOOR MAP", className: "floor-panel" });
 
@@ -113,5 +145,10 @@ export function renderOverview(container, state) {
     action: h("button", { type: "button", className: "text-button", text: "进入报警诊断 →", onClick: () => setRoute("alarms") }),
   });
 
-  container.replaceChildren(hero, metrics, h("section", { className: "overview-grid" }, [floorPlan, alarmPanel]));
+  const networkPanel = panel("弱电路由视图", networkRouteMap(state.topologyNetwork, state.racks), {
+    kicker: "CORE → ACCESS → RACK",
+    className: "network-route-panel",
+  });
+
+  container.replaceChildren(hero, metrics, h("section", { className: "overview-grid" }, [floorPlan, alarmPanel]), networkPanel);
 }

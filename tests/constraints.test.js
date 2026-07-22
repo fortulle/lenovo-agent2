@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDemoState } from "../src/demo-state.js";
 import { capacitySnapshot } from "../src/domain/capacity.js";
-import { evaluateActions } from "../src/domain/constraint-engine.js";
+import { applyActions, evaluateActions } from "../src/domain/constraint-engine.js";
 
 function device(overrides = {}) {
   return {
@@ -154,4 +154,29 @@ test("replicas cannot share a power source or access switch", () => {
   }]);
   assert.equal(result.allowed, false);
   assert.ok(result.blockers.some((item) => item.code === "REPLICA_FAULT_DOMAIN_CONFLICT"));
+});
+
+test("eligible servers can be removed and release rack capacity and links", () => {
+  const state = createDemoState();
+  const removable = state.devices.find((item) => item.movable && item.criticality === "normal" && item.maintenance_window);
+  const before = capacitySnapshot(state, removable.rack_id);
+  const action = { type: "remove_device", device_id: removable.id, rack_id: removable.rack_id };
+  const result = evaluateActions(state, [action]);
+
+  assert.equal(result.allowed, true);
+  assert.equal(result.projected_devices.some((item) => item.id === removable.id), false);
+  assert.equal(result.after[removable.rack_id].used_u, before.used_u - removable.u_size);
+
+  const projected = applyActions(state, [action]);
+  assert.equal(projected.power_connections.some((item) => item.device_id === removable.id), false);
+  assert.equal(projected.network_connections.some((item) => item.device_id === removable.id), false);
+});
+
+test("server removal is blocked without migration eligibility", () => {
+  const state = createDemoState();
+  const locked = state.devices.find((item) => !item.movable);
+  const result = evaluateActions(state, [{ type: "remove_device", device_id: locked.id, rack_id: locked.rack_id }]);
+
+  assert.equal(result.allowed, false);
+  assert.ok(result.blockers.some((item) => item.code === "DEVICE_REMOVAL_NOT_ALLOWED"));
 });

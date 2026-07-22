@@ -4,10 +4,11 @@ import {
   h,
   panel,
   progressBar,
+  showToast,
   sourceBadge,
   statusBadge,
 } from "../components.js";
-import { loadDeviceTopology, setRoute } from "../state.js";
+import { createRemovalPlan, loadDeviceTopology, setRoute } from "../state.js";
 
 function gridRow(layer, startU, endU) {
   return `${layer.end_u - endU + 1} / span ${endU - startU + 1}`;
@@ -21,6 +22,8 @@ function deviceBlock(device, layer) {
     style: { gridRow: gridRow(layer, placement.start_u, placement.end_u) },
     "data-start-u": placement.start_u,
     "data-end-u": placement.end_u,
+    "data-device-id": device.id,
+    "data-removable": Boolean(device.movable && device.criticality !== "critical" && device.maintenance_window),
     onClick: () => loadDeviceTopology(device.id),
     "aria-label": `查看服务器 ${device.hostname || device.id}，${device.rack_id}，U${placement.start_u} 至 U${placement.end_u}`,
   }, [
@@ -61,7 +64,7 @@ function rackLayer(layer) {
   ]);
 }
 
-function deviceDrawer(topology) {
+function deviceDrawer(topology, state) {
   if (!topology) {
     return h("aside", { className: "device-drawer is-empty" }, [
       h("p", { className: "section-kicker", text: "SERVER DETAIL" }),
@@ -72,6 +75,24 @@ function deviceDrawer(topology) {
   const device = topology.device;
   const pdu = topology.power.find((node) => node.type === "pdu");
   const access = topology.network.find((node) => node.type === "access_switch");
+  const eligible = Boolean(device.movable && device.criticality !== "critical" && device.maintenance_window);
+  const removalButton = h("button", {
+    type: "button",
+    className: "primary-button removal-plan-button",
+    text: "生成取出方案",
+    disabled: state.session.role !== "admin",
+    onClick: async (event) => {
+      event.currentTarget.disabled = true;
+      event.currentTarget.textContent = "正在校验取出约束…";
+      try {
+        await createRemovalPlan(device);
+      } catch (error) {
+        event.currentTarget.disabled = state.session.role !== "admin";
+        event.currentTarget.textContent = "生成取出方案";
+        showToast(`${error.code ?? "REMOVAL_PLAN_FAILED"} · ${error.message}`, "danger");
+      }
+    },
+  });
   return h("aside", { className: "device-drawer" }, [
     h("div", { className: "drawer-head" }, [
       h("div", {}, [h("p", { className: "section-kicker", text: device.id }), h("h3", { text: device.hostname || device.id })]),
@@ -84,11 +105,20 @@ function deviceDrawer(topology) {
       ["重量", `${device.weight_kg} kg`], ["网络端口", device.network_ports], ["IP / VLAN", `${device.ip} / ${device.vlan}`],
       ["PDU 出线", pdu?.label], ["交换机端口", access ? `${access.id} / ${access.details.switch_port}` : null],
       ["承载业务", device.business], ["责任人", device.owner], ["运行状态", device.status],
+      ["可取出", eligible ? "满足基础条件" : "存在硬阻断"], ["维护窗口", device.maintenance_window],
+      ["业务副本组", device.replica_group],
     ]),
     h("div", { className: "drawer-actions" }, [
       h("button", { type: "button", className: "secondary-button", text: "查看链路", onClick: () => setRoute("topology", device.id) }),
       h("button", { type: "button", className: "secondary-button", text: "相关审计", onClick: () => setRoute("audit", device.id) }),
+      removalButton,
     ]),
+    h("p", {
+      className: `removal-eligibility ${eligible ? "is-ready" : "is-blocked"}`,
+      text: eligible
+        ? "取出方案仍会复核业务副本与当前快照，并保留一次最终确认。"
+        : "当前设备缺少可移动标记、维护窗口或属于关键设备；可生成方案查看具体阻断，但不能执行。",
+    }),
     h("p", { className: "redundancy-note", text: `冗余状态：${topology.redundancy === "unverified" ? "未核实，不声明 A/B 冗余" : topology.redundancy}` }),
   ]);
 }
@@ -124,6 +154,6 @@ export function renderRackDetail(container, state) {
 
   container.replaceChildren(header, h("section", { className: "rack-detail-grid" }, [
     h("div", { className: "rack-left-column" }, [capacityPanel, rackVisual]),
-    deviceDrawer(state.selectedDeviceTopology),
+    deviceDrawer(state.selectedDeviceTopology, state),
   ]));
 }

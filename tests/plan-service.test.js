@@ -117,7 +117,7 @@ test("invalid Agent alternative is audited and baseline remains confirmable", as
       reason: "Try an impossible position",
       weight_multipliers: { business: 1.5 },
       alternatives: [{ id: "BAD", reason: "overlap", actions: [{
-        type: "place_device", rack_id: "CAB-01", layer_id: "L01", start_u: 1,
+        type: "place_device", rack_id: "CAB-02", layer_id: "L01", start_u: 1,
         device: { ...sampleDevice(), preferred_rack_ids: undefined, start_u: 1 },
       }] }],
     }; } },
@@ -126,4 +126,46 @@ test("invalid Agent alternative is audited and baseline remains confirmable", as
   assert.equal(plan.status, "awaiting_confirmation");
   assert.ok(plan.agent_intervention.rejected_alternatives.some((item) => item.id === "BAD"));
   assert.ok(repository.read().audit.some((entry) => entry.entity_id === plan.id && entry.details.rejected_alternative_ids.includes("BAD")));
+});
+
+test("server removal uses one final confirmation and leaves an audit trail", async () => {
+  const { repository, service } = fixture();
+  const removable = repository.read().devices.find((item) => item.movable && item.criticality === "normal" && item.maintenance_window);
+  const plan = await service.create({
+    kind: "removal",
+    device_id: removable.id,
+    actions: [{ type: "remove_device", device_id: removable.id, rack_id: removable.rack_id }],
+    reasons: ["设备符合取出维护约束"],
+  }, "planner");
+
+  assert.equal(plan.status, "awaiting_confirmation");
+  assert.equal(plan.kind, "removal");
+  assert.equal(plan.confirmation_count, 0);
+
+  const result = await service.confirm(plan.id, "admin");
+  const state = repository.read();
+  assert.equal(result.plan.status, "succeeded");
+  assert.equal(result.plan.confirmation_count, 1);
+  assert.equal(state.devices.some((item) => item.id === removable.id), false);
+  assert.equal(state.audit.some((entry) => entry.entity_id === plan.id && entry.action === "plan_succeeded" && entry.details.kind === "removal"), true);
+  await assert.rejects(() => service.confirm(plan.id, "admin"), (error) => error.code === "PLAN_ALREADY_CONFIRMED");
+});
+
+test("server removal plan replaces client display facts with canonical inventory", async () => {
+  const { repository, service } = fixture();
+  const removable = repository.read().devices.find((item) => item.movable && item.criticality === "normal" && item.maintenance_window);
+  const plan = await service.create({
+    kind: "removal",
+    device_id: removable.id,
+    actions: [{
+      type: "remove_device",
+      device_id: removable.id,
+      rack_id: removable.rack_id,
+      device: { id: removable.id, hostname: "tampered", business_id: "tampered" },
+    }],
+  }, "planner");
+
+  assert.equal(plan.actions[0].device.hostname, removable.hostname);
+  assert.equal(plan.actions[0].device.business_id, removable.business_id);
+  assert.equal(plan.actions[0].device.maintenance_window, removable.maintenance_window);
 });

@@ -1,6 +1,7 @@
 import { get, post } from "./api.js";
 
 const listeners = new Set();
+let topologyRequestSerial = 0;
 const state = {
   session: { authenticated: false, actor: null, role: null },
   route: { name: "overview" },
@@ -10,6 +11,7 @@ const state = {
   racks: [],
   alarms: [],
   topologyPower: null,
+  topologyNetwork: null,
   config: null,
   placementSettings: null,
   selectedRack: null,
@@ -67,18 +69,19 @@ export function adoptAssistantPlan(plan) {
 export async function refreshRoom() {
   assign({ loading: true, error: null });
   try {
-    const [room, racks, alarms, topologyPower, config, placementSettings] = await Promise.all([
+    const [room, racks, alarms, topologyPower, topologyNetwork, config, placementSettings] = await Promise.all([
       get("/api/room"),
       get("/api/racks"),
       get("/api/alarms"),
       get("/api/topology/power"),
+      get("/api/topology/network"),
       get("/api/config/status"),
       get("/api/settings/placement-strategy"),
     ]);
     const selectedAlarm = state.selectedAlarm
       ? alarms.items.find((alarm) => alarm.id === state.selectedAlarm.id) ?? state.selectedAlarm
       : null;
-    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, config, placementSettings, selectedAlarm, loading: false });
+    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, topologyNetwork, config, placementSettings, selectedAlarm, loading: false });
   } catch (error) {
     assign({ loading: false, error });
     throw error;
@@ -124,26 +127,61 @@ export async function createPlan(request) {
   return currentPlan;
 }
 
+export async function createRemovalPlan(device) {
+  const currentPlan = await post("/api/plans", {
+    kind: "removal",
+    device_id: device.id,
+    actions: [{
+      type: "remove_device",
+      device_id: device.id,
+      rack_id: device.rack_id,
+      device: {
+        id: device.id,
+        hostname: device.hostname,
+        business_id: device.business_id,
+        replica_group: device.replica_group,
+        maintenance_window: device.maintenance_window,
+      },
+    }],
+    reasons: ["执行前校验可移动性、维护窗口、业务归属与副本风险"],
+  });
+  assign({
+    currentPlan,
+    lastExecution: null,
+    selectedRack: null,
+    selectedDeviceTopology: null,
+    route: { name: "agent" },
+  });
+  await loadAudit();
+  return currentPlan;
+}
+
 export async function confirmPlan(planId) {
   const result = await post(`/api/plans/${encodeURIComponent(planId)}/confirm`);
-  assign({ currentPlan: result.plan, lastExecution: result.execution, selectedAlarm: result.alarm ?? state.selectedAlarm });
+  assign({
+    currentPlan: result.plan,
+    lastExecution: result.execution,
+    selectedAlarm: result.alarm ?? state.selectedAlarm,
+    selectedRack: null,
+    selectedDeviceTopology: null,
+  });
   await refreshRoom();
   await loadAudit();
   return result;
 }
 
 export async function loadTopology(query = "") {
+  const requestSerial = ++topologyRequestSerial;
   const normalized = query.trim();
   const deviceQuery = normalized.toUpperCase().startsWith("SRV-");
-  const topologyResult = deviceQuery
-    ? { kind: "device", query: normalized, device: await get(`/api/topology/devices/${encodeURIComponent(normalized)}`) }
-    : {
-        kind: "aggregate",
-        query: normalized,
-        power: await get("/api/topology/power"),
-        network: await get("/api/topology/network"),
-      };
-  assign({ topologyResult });
+  let topologyResult;
+  if (deviceQuery) {
+    topologyResult = { kind: "device", query: normalized, device: await get(`/api/topology/devices/${encodeURIComponent(normalized)}`) };
+  } else {
+    const [power, network] = await Promise.all([get("/api/topology/power"), get("/api/topology/network")]);
+    topologyResult = { kind: "aggregate", query: normalized, power, network };
+  }
+  if (requestSerial === topologyRequestSerial) assign({ topologyResult });
   return topologyResult;
 }
 
@@ -217,6 +255,8 @@ export async function logout() {
     room: null,
     racks: [],
     alarms: [],
+    topologyPower: null,
+    topologyNetwork: null,
     placementSettings: null,
     selectedRack: null,
     currentPlan: null,

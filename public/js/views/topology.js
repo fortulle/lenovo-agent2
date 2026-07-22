@@ -1,5 +1,22 @@
 import { emptyState, h, panel, showToast, sourceBadge, statusBadge } from "../components.js";
-import { loadTopology, setRoute } from "../state.js";
+import { loadTopology } from "../state.js";
+
+async function queryTopology(id) {
+  try {
+    await loadTopology(id);
+  } catch (error) {
+    showToast(`${error.code ?? "TOPOLOGY_FAILED"} · ${error.message}`, "danger");
+  }
+}
+
+function queryButton(id, label, children, className = "aggregate-node") {
+  return h("button", {
+    type: "button",
+    className,
+    "aria-label": label,
+    onClick: () => queryTopology(id),
+  }, children);
+}
 
 function pathNode(node, index, total) {
   return h("div", { className: "path-segment" }, [
@@ -35,27 +52,55 @@ function matchAggregate(result) {
   const query = result.query.toUpperCase();
   const power = result.power;
   const network = result.network;
-  const racks = query.startsWith("CAB-") ? power.cabinets.filter((rack) => rack.id === query)
-    : query.startsWith("JG") || query === "KT1" ? power.cabinets.filter((rack) => rack.source_id === query)
-    : power.cabinets;
-  const sources = query.startsWith("JG") || query === "KT1" ? power.power_sources.filter((source) => source.id === query) : power.power_sources;
-  const switches = query.startsWith("ASW-") ? network.access_switches.filter((item) => item.id === query)
-    : query.startsWith("CAB-") ? network.access_switches.filter((item) => item.connected_rack_ids.includes(query))
-    : network.access_switches;
+  let racks = power.cabinets;
+  let sources = power.power_sources;
+  let switches = network.access_switches;
+
+  if (query.startsWith("CAB-")) {
+    racks = power.cabinets.filter((rack) => rack.id === query);
+    sources = power.power_sources.filter((source) => racks.some((rack) => rack.source_id === source.id));
+    switches = network.access_switches.filter((item) => item.connected_rack_ids.includes(query));
+  } else if (query.startsWith("JG") || query === "KT1") {
+    sources = power.power_sources.filter((source) => source.id === query);
+    racks = power.cabinets.filter((rack) => rack.source_id === query);
+    const rackIds = new Set(racks.map((rack) => rack.id));
+    switches = network.access_switches.filter((item) => item.connected_rack_ids.some((rackId) => rackIds.has(rackId)));
+  } else if (query.startsWith("ASW-")) {
+    switches = network.access_switches.filter((item) => item.id === query);
+    const rackIds = new Set(switches.flatMap((item) => item.connected_rack_ids));
+    racks = power.cabinets.filter((rack) => rackIds.has(rack.id));
+    sources = power.power_sources.filter((source) => racks.some((rack) => rack.source_id === source.id));
+  } else if (query && query !== network.core.id) {
+    racks = [];
+    sources = [];
+    switches = [];
+  }
   return { racks, sources, switches };
 }
 
 function aggregateTopology(result) {
   const { racks, sources, switches } = matchAggregate(result);
+  const network = result.network;
+  const selection = h("section", { className: "topology-selection" }, [
+    h("div", {}, [
+      h("p", { className: "section-kicker", text: "SELECTED TRACE" }),
+      h("strong", { text: result.query || "全部设计对象" }),
+      h("span", { text: `命中 ${sources.length} 个电源、${racks.length} 个机柜、${switches.length} 台接入交换机` }),
+    ]),
+    statusBadge(sources.length + racks.length + switches.length ? "关联对象已联动" : "未找到对象", sources.length + racks.length + switches.length ? "ok" : "warning"),
+  ]);
   const powerBody = h("div", { className: "aggregate-map" }, [
-    ...sources.map((source) => h("article", { className: "aggregate-node power-source-node" }, [sourceBadge(source.data_source), h("strong", { text: source.id }), h("span", { text: source.name }), h("code", { text: source.calculated_load_w === null ? "计算负载：未接入" : `图纸计算负载 ${(source.calculated_load_w / 1000).toFixed(0)} kW` })])),
-    ...racks.map((rack) => h("button", { type: "button", className: "aggregate-node", onClick: () => setRoute("rack", rack.id) }, [h("strong", { text: rack.id }), h("span", { text: `${rack.source_id} · ${(rack.design_power_w / 1000).toFixed(0)} kW` })])),
+    ...sources.map((source) => queryButton(source.id, `查看 ${source.id} 链路`, [sourceBadge(source.data_source), h("strong", { text: source.id }), h("span", { text: source.name }), h("code", { text: source.calculated_load_w === null ? "计算负载：未接入" : `图纸计算负载 ${(source.calculated_load_w / 1000).toFixed(0)} kW` })], "aggregate-node power-source-node")),
+    ...racks.map((rack) => queryButton(rack.id, `查看 ${rack.id} 链路`, [h("strong", { text: rack.id }), h("span", { text: `${rack.source_id} · ${(rack.design_power_w / 1000).toFixed(0)} kW` })])),
   ]);
   const networkBody = h("div", { className: "aggregate-map" }, [
-    h("article", { className: "aggregate-node core-node" }, [sourceBadge(network.core.data_source), h("strong", { text: network.core.id }), h("span", { text: network.core.name })]),
-    ...switches.map((item) => h("article", { className: "aggregate-node network-node" }, [sourceBadge(item.data_source), h("strong", { text: item.id }), h("span", { text: `${item.uplink} → ${item.connected_rack_ids.join(" / ")}` })])),
+    queryButton(network.core.id, `查看 ${network.core.id} 链路`, [sourceBadge(network.core.data_source), h("strong", { text: network.core.id }), h("span", { text: network.core.name })], "aggregate-node core-node"),
+    ...switches.map((item) => queryButton(item.id, `查看 ${item.id} 链路`, [sourceBadge(item.data_source), h("strong", { text: item.id }), h("span", { text: `${item.uplink} → ${item.connected_rack_ids.join(" / ")}` })], "aggregate-node network-node")),
   ]);
-  return h("section", { className: "topology-columns" }, [panel("强电对象", powerBody, { kicker: "POWER OBJECTS" }), panel("弱电对象", networkBody, { kicker: "NETWORK OBJECTS" })]);
+  return h("div", { className: "topology-results" }, [
+    selection,
+    h("section", { className: "topology-columns" }, [panel("强电对象", powerBody, { kicker: "POWER OBJECTS" }), panel("弱电对象", networkBody, { kicker: "NETWORK OBJECTS" })]),
+  ]);
 }
 
 export function renderTopology(container, state) {
@@ -70,12 +115,17 @@ export function renderTopology(container, state) {
     catch (error) { showToast(`${error.code ?? "TOPOLOGY_FAILED"} · ${error.message}`, "danger"); }
   });
 
+  const quickQueries = h("div", { className: "topology-quick-query" }, [
+    h("span", { text: "快速查询" }),
+    ...["SRV-DEMO-10U", "CAB-09", "JG1", "ASW-05"].map((id) => queryButton(id, `查询 ${id}`, id, "query-chip")),
+  ]);
+
   const collectorOffline = state.alarms.some((alarm) => alarm.status !== "resolved" && alarm.scenario === "collector_offline");
   const intro = h("section", { className: "view-intro" }, [
     h("div", {}, [h("p", { className: "section-kicker", text: "KNOWN LINKS ONLY" }), h("h2", { text: "强弱电链路证据" }), h("p", { text: "分别展示配电与网络路径。未知连接保持未知，所有节点显示数据来源。" })]),
     statusBadge(collectorOffline ? "采集离线 · 使用设计数据" : "设计链路可查", collectorOffline ? "warning" : "ok"),
   ]);
-  const searchPanel = panel("查询对象", form, { kicker: "TRACE" });
+  const searchPanel = panel("查询对象", [form, quickQueries], { kicker: "TRACE" });
   const result = state.topologyResult
     ? state.topologyResult.kind === "device" ? deviceTopology(state.topologyResult) : aggregateTopology(state.topologyResult)
     : emptyState("输入对象开始查询", "默认示例 SRV-DEMO-10U 包含完整的 PDU 与交换机端口链路。");

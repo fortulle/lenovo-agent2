@@ -29,6 +29,7 @@ const metricLabels = {
 const actionLabels = {
   place_device: "上架设备",
   move_device: "迁移设备",
+  remove_device: "取出设备",
   set_dividers: "调整层间隔板",
   set_service_health: "恢复服务",
   clear_demo_condition: "清除演示故障条件",
@@ -46,6 +47,9 @@ function actionText(action) {
   }
   if (action.type === "move_device") {
     return `${actionLabels[action.type]} ${action.device_id} → ${action.rack_id} / ${action.layer_id} / ${intervalText(action.start_u, action.u_size)}`;
+  }
+  if (action.type === "remove_device") {
+    return `${actionLabels[action.type]} ${action.device_id} ← ${action.rack_id}`;
   }
   if (action.type === "set_dividers") return `${actionLabels[action.type]} ${action.rack_id} → ${(action.dividers_u ?? []).join(" / ")}U`;
   if (action.type === "set_service_health") return `${actionLabels[action.type]} ${action.service} → ${action.status}`;
@@ -166,10 +170,16 @@ function migrationImpact(impact) {
 }
 
 export function openPlanConfirmation(plan, onComplete) {
+  const isRemoval = plan.kind === "removal";
   const body = h("div", { className: "confirmation-content" }, [
     h("p", { className: "section-kicker", text: "ONE FINAL CONFIRMATION" }),
-    h("h2", { text: "最终确认：模拟执行变更" }),
-    h("p", { className: "confirmation-lead", text: "这是唯一一次确认。执行前将使用当前快照再次校验功率、连续 U 位、重量、端口及迁移窗口。" }),
+    h("h2", { text: isRemoval ? "最终确认：模拟执行服务器取出" : "最终确认：模拟执行变更" }),
+    h("p", {
+      className: "confirmation-lead",
+      text: isRemoval
+        ? "这是唯一一次确认。执行前将使用当前快照再次校验设备可移动性、维护窗口、业务副本和机柜归属。"
+        : "这是唯一一次确认。执行前将使用当前快照再次校验功率、连续 U 位、重量、端口及迁移窗口。",
+    }),
     h("div", { className: "confirmation-risk" }, [
       statusBadge(strategyLabels[plan.strategy_id] ?? plan.strategy_id ?? "规则策略", "neutral"),
       statusBadge(`快照 v${plan.snapshot_version ?? "—"}`, "neutral"),
@@ -179,7 +189,12 @@ export function openPlanConfirmation(plan, onComplete) {
     capacityComparison(plan),
     issueList("风险提醒", plan.validation?.warnings, "warning"),
     migrationImpact(plan.migration_impact),
-    h("p", { className: "immutable-note", text: "设备尺寸、额定功率与机柜设计容量为不可修改事实；Agent 的建议无法越过硬约束。" }),
+    h("p", {
+      className: "immutable-note",
+      text: isRemoval
+        ? "取出会释放 U 位、额定功率、承重和端口，并同步解除已知 PDU 与交换机连接；审计记录不会删除。"
+        : "设备尺寸、额定功率与机柜设计容量为不可修改事实；Agent 的建议无法越过硬约束。",
+    }),
     h("div", { className: "confirmation-actions" }, [
       h("button", { type: "button", className: "primary-button", text: "确认并模拟执行", onClick: async (event) => {
         event.currentTarget.disabled = true;
@@ -210,16 +225,23 @@ export function renderPlacementPlan(plan, state) {
     ]);
   }
   const selected = plan.selected_candidate_id;
+  const isRemoval = plan.kind === "removal";
+  const removalAction = isRemoval ? plan.actions?.find((action) => action.type === "remove_device") : null;
   return h("div", { className: "plan-result" }, [
     h("div", { className: "plan-status-row" }, [
       h("div", {}, [
         h("p", { className: "section-kicker", text: `${plan.id} · SNAPSHOT ${plan.snapshot_version ?? "—"}` }),
-        h("h3", { text: `${strategyLabels[plan.strategy_id] ?? plan.strategy_id}方案已完成硬约束复核` }),
+        h("h3", { text: isRemoval ? "服务器取出方案已完成风险复核" : `${strategyLabels[plan.strategy_id] ?? plan.strategy_id}方案已完成硬约束复核` }),
       ]),
       statusBadge(plan.status, plan.validation?.allowed ? "ok" : "danger"),
     ]),
-    h("div", { className: "candidate-grid" }, (plan.original_candidates ?? []).slice(0, 4).map((candidate, index) => candidateCard(candidate, candidate.id === selected, index + 1))),
-    agentIntervention(plan),
+    isRemoval ? h("section", { className: "removal-summary" }, [
+      h("p", { className: "section-kicker", text: "REMOVE / VERIFY / AUDIT" }),
+      h("strong", { text: removalAction?.device?.hostname || removalAction?.device_id || "待取出设备" }),
+      h("span", { text: `${removalAction?.device_id ?? "—"} · ${removalAction?.rack_id ?? "未知机柜"}` }),
+      h("p", { text: `业务：${removalAction?.device?.business_id ?? "未标记"} · 副本组：${removalAction?.device?.replica_group ?? "未核实"} · 维护窗口：${removalAction?.device?.maintenance_window ?? "未配置"}` }),
+    ]) : h("div", { className: "candidate-grid" }, (plan.original_candidates ?? []).slice(0, 4).map((candidate, index) => candidateCard(candidate, candidate.id === selected, index + 1))),
+    isRemoval ? null : agentIntervention(plan),
     h("section", { className: "plan-section" }, [
       h("h4", { text: "拟执行动作与精确 U 位" }),
       h("ol", { className: "action-list" }, (plan.actions ?? []).map((action) => h("li", { text: actionText(action) }))),
@@ -235,7 +257,7 @@ export function renderPlacementPlan(plan, state) {
       ? h("p", { className: "readonly-note", text: "当前为只读账号，只有管理员可以确认执行。" })
       : null,
     state.lastExecution ? h("div", { className: `execution-result ${state.lastExecution.ok ? "is-ok" : "is-failed"}` }, [
-      h("strong", { text: state.lastExecution.ok ? "执行并验证成功" : "执行失败，回滚完成" }),
+      h("strong", { text: state.lastExecution.ok ? (isRemoval ? "取出并验证成功" : "执行并验证成功") : "执行失败，回滚完成" }),
       h("p", { text: `${state.lastExecution.code} · 阶段：${state.lastExecution.stages.join(" → ")}` }),
     ]) : null,
   ]);

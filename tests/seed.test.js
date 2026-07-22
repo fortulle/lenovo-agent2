@@ -53,6 +53,14 @@ test("seed represents a reproducible mixed-occupancy room", () => {
   assert.equal(createDemoState().devices.length, state.devices.length);
 });
 
+test("seed keeps one direct 10U expansion bay in CAB-01 L01", () => {
+  const state = createDemoState();
+  const cab01L01 = state.devices.filter((device) => device.rack_id === "CAB-01" && device.layer_id === "L01");
+
+  assert.deepEqual(cab01L01, []);
+  assert.equal(state.devices.filter((device) => device.rack_id === "CAB-01").reduce((sum, device) => sum + device.u_size, 0), 2);
+});
+
 test("seed includes two racks immediately below the rated-power warning line", () => {
   const state = createDemoState();
   const ratios = state.racks.filter((rack) => rack.role === "server").map((rack) => {

@@ -18,15 +18,15 @@ function request(overrides = {}) {
 
 test("planner puts a 10U server in L01", () => {
   const state = createDemoState();
-  state.devices = state.devices.filter((device) => device.rack_id !== "CAB-01");
   const result = createPlanningEngine().recommend(state, request({
     id: "GPU-10U",
     u_size: 10,
-    rated_power_w: 3_500,
+    rated_power_w: 1_800,
     preferred_rack_ids: ["CAB-01"],
   }));
 
   assert.ok(result.candidates.length > 0);
+  assert.equal(result.candidates[0].rack_id, "CAB-01");
   assert.equal(result.candidates[0].actions[0].layer_id, "L01");
   assert.equal(result.candidates[0].validation.allowed, true);
 });

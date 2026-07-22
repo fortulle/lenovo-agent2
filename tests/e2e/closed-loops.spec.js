@@ -64,6 +64,42 @@ test("placement closes through one final confirmation and inventory verification
   await expect(page.getByRole("button", { name: "查看服务器 SRV-E2E-PLACEMENT" })).toBeVisible();
 });
 
+test("a 10U server can be planned directly into the reserved CAB-01 L01 bay", async ({ page }) => {
+  await login(page);
+  await resetDemo(page);
+  await page.getByRole("button", { name: /上架 Agent/ }).click();
+  await page.getByLabel("设备编号").fill("SRV-E2E-10U");
+  await page.getByLabel("设备高度（U）").fill("10");
+  await page.getByLabel("优选机柜").selectOption("CAB-01");
+  await page.getByRole("button", { name: "生成上架方案" }).click();
+
+  await expect(page.locator(".candidate-card").first()).toContainText("CAB-01 / L01");
+  await expect(page.locator(".candidate-card").first()).toContainText("U1–U10");
+  await expect(page.getByRole("button", { name: "进入最终确认" })).toBeVisible();
+});
+
+test("eligible server removal closes through confirmation, verification, and audit", async ({ page }) => {
+  await login(page);
+  await resetDemo(page);
+  await page.getByRole("button", { name: "查看 CAB-03 机柜详情" }).click();
+  const removable = page.locator(".device-block[data-removable]").first();
+  const deviceId = await removable.getAttribute("data-device-id");
+  await removable.click();
+  await page.getByRole("button", { name: "生成取出方案" }).click();
+  await expect(page.getByRole("heading", { name: /取出方案已完成风险复核/ })).toBeVisible();
+  await page.getByRole("button", { name: "进入最终确认" }).click();
+  await expect(page.getByRole("dialog")).toContainText("这是唯一一次确认");
+  await page.getByRole("button", { name: "确认并模拟执行" }).click();
+  await expect(page.getByText("取出并验证成功")).toBeVisible();
+
+  const response = await page.request.get(`/api/devices/${deviceId}`);
+  expect(response.status()).toBe(404);
+  await page.getByRole("button", { name: /变更审计/ }).click();
+  const entry = page.locator(".audit-entry").filter({ hasText: deviceId }).first();
+  await entry.locator("summary").click();
+  await expect(entry.locator(".audit-entry-details")).toContainText(deviceId);
+});
+
 test("power alarm closes through diagnosis, remediation, confirmation, and audit", async ({ page }) => {
   await login(page);
   await resetDemo(page);
@@ -148,4 +184,33 @@ test("topology query preserves evidence and administrative reset returns to seed
   await page.getByRole("button", { name: "确认重置演示数据" }).click();
   await expect(page.getByRole("heading", { name: "机房总览" })).toBeVisible();
   await expect(page.locator(".rack-card")).toHaveCount(22);
+});
+
+test("audit details stay on the audit page and topology objects form an interactive query loop", async ({ page }) => {
+  await login(page);
+  await resetDemo(page);
+  await page.getByRole("button", { name: /变更审计/ }).click();
+  const auditEntry = page.locator(".audit-entry").first();
+  await auditEntry.locator("summary").click();
+  await expect(auditEntry.locator(".audit-entry-details")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "变更与诊断审计" })).toBeVisible();
+
+  await page.getByRole("button", { name: /链路查询/ }).click();
+  await page.getByRole("button", { name: "查询 CAB-09" }).click();
+  await expect(page.locator(".topology-selection")).toContainText("CAB-09");
+  await page.getByRole("button", { name: "查看 ASW-05 链路" }).click();
+  await expect(page.locator(".topology-selection")).toContainText("ASW-05");
+  await expect(page.getByRole("button", { name: "查看 CAB-09 链路" })).toBeVisible();
+});
+
+test("overview colors racks by the higher capacity risk and exposes weak-current routes", async ({ page }) => {
+  await login(page);
+  await resetDemo(page);
+  const warningRack = page.locator('.rack-card[data-risk-basis="U 位"]').filter({ hasText: "CAB-18" });
+  await expect(warningRack).toHaveClass(/rack-warning/);
+  await expect(warningRack).toContainText("U 位 88%");
+  await expect(page.locator(".network-route-map")).toContainText("CORE-01");
+  await expect(page.locator(".network-route-map")).toContainText("ASW-05");
+  await page.getByRole("button", { name: "查看 ASW-05 弱电链路" }).click();
+  await expect(page.locator(".topology-selection")).toContainText("ASW-05");
 });

@@ -54,6 +54,8 @@ function profileDevices(rack, rackIndex, targetU) {
   let sizeIndex = rackIndex % DEVICE_SIZES.length;
 
   for (const [layerIndex, [start, end]] of usableIntervals(rack).entries()) {
+    // Keep one real 10U expansion bay without weakening the L01-only rule.
+    if (rack.id === "CAB-01" && layerIndex === 0) continue;
     let cursor = start;
     while (remaining > 0 && cursor <= end) {
       const capacity = end - cursor + 1;

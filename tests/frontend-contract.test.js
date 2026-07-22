@@ -30,6 +30,38 @@ test("frontend is split into safe API, state, component, overview, and rack modu
   assert.match(read("public/js/views/rack-detail.js"), /reserve_start_u/);
 });
 
+test("overview exposes interactive capacity risk and weak-current routing", () => {
+  const state = read("public/js/state.js");
+  const overview = read("public/js/views/overview.js");
+
+  assert.match(state, /topologyNetwork/);
+  assert.match(overview, /rackRisk/);
+  assert.match(overview, /network-route-map/);
+  assert.match(overview, /弱电路由视图/);
+  assert.match(overview, /setRoute\("topology"/);
+});
+
+test("audit expands details locally and topology nodes query without route jumps", () => {
+  const audit = read("public/js/views/audit.js");
+  const topology = read("public/js/views/topology.js");
+
+  assert.match(audit, /h\("details"/);
+  assert.match(audit, /audit-entry-details/);
+  assert.doesNotMatch(audit, /navigateEntry|setRoute/);
+  assert.match(topology, /loadTopology\(id\)/);
+  assert.match(topology, /topology-quick-query/);
+  assert.doesNotMatch(topology, /setRoute/);
+});
+
+test("rack detail exposes a confirmed server-removal workflow", () => {
+  const rack = read("public/js/views/rack-detail.js");
+  const plan = read("public/js/views/placement-plan.js");
+  assert.match(rack, /createRemovalPlan/);
+  assert.match(rack, /生成取出方案/);
+  assert.match(plan, /remove_device/);
+  assert.match(plan, /取出并验证成功/);
+});
+
 test("rack detail renders fixed devices, physical holes, and reserved intervals", () => {
   const rack = read("public/js/views/rack-detail.js");
   assert.match(rack, /data-start-u/);

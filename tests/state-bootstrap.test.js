@@ -22,6 +22,7 @@ test("a late anonymous bootstrap response cannot overwrite a completed login", a
     if (path === "/api/racks") return json({ items: [] });
     if (path === "/api/alarms") return json({ items: [] });
     if (path === "/api/topology/power") return json({ nodes: [] });
+    if (path === "/api/topology/network") return json({ core: null, access_switches: [] });
     if (path === "/api/config/status") return json({ agent_configured: false });
     if (path === "/api/settings/placement-strategy") return json({ default_strategy_id: "balanced_optimal", state_version: 1 });
     throw new Error(`Unexpected request: ${path}`);

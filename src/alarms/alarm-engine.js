@@ -48,7 +48,7 @@ export function createAlarmEngine({ repository, idFactory = randomUUID, now = ()
           serial: "DEMO-ALARM-SN",
           rack_id: "CAB-01",
           layer_id: "L02",
-          start_u: 13,
+          start_u: 15,
           u_size: 2,
           rated_power_w: 8_200,
           real_power_w: null,
