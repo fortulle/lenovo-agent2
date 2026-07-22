@@ -1,3 +1,5 @@
+import { createDemoOccupancy } from "./demo-occupancy.js";
+
 const SERVER_RACK_COUNT = 20;
 
 function rackId(number) {
@@ -64,71 +66,6 @@ function networkRack(number, alias) {
   };
 }
 
-function demoDevices() {
-  return [
-    {
-      id: "SRV-DEMO-10U",
-      asset_id: "ASSET-1001",
-      hostname: "gpu-demo-01",
-      model: "10U GPU Demo",
-      serial: "DEMO-SN-1001",
-      rack_id: "CAB-09",
-      layer_id: "L01",
-      u_size: 10,
-      rated_power_w: 3_500,
-      real_power_w: null,
-      weight_kg: 120,
-      network_ports: 4,
-      ip: "10.0.9.11",
-      vlan: "VLAN-109",
-      business: "AI算力演示",
-      owner: "机房运维",
-      status: "running",
-      data_source: "demo",
-    },
-    {
-      id: "SRV-DEMO-4U",
-      asset_id: "ASSET-1002",
-      hostname: "compute-demo-01",
-      model: "4U Compute Demo",
-      serial: "DEMO-SN-1002",
-      rack_id: "CAB-11",
-      layer_id: "L02",
-      u_size: 4,
-      rated_power_w: 1_800,
-      real_power_w: null,
-      weight_kg: 42,
-      network_ports: 2,
-      ip: "10.0.11.21",
-      vlan: "VLAN-111",
-      business: "计算平台演示",
-      owner: "平台组",
-      status: "running",
-      data_source: "demo",
-    },
-    {
-      id: "SRV-DEMO-2U",
-      asset_id: "ASSET-1003",
-      hostname: "storage-demo-01",
-      model: "2U Storage Demo",
-      serial: "DEMO-SN-1003",
-      rack_id: "CAB-14",
-      layer_id: "L03",
-      u_size: 2,
-      rated_power_w: 900,
-      real_power_w: null,
-      weight_kg: 28,
-      network_ports: 2,
-      ip: "10.0.14.31",
-      vlan: "VLAN-114",
-      business: "存储演示",
-      owner: "存储组",
-      status: "running",
-      data_source: "demo",
-    },
-  ];
-}
-
 function accessSwitches() {
   return Array.from({ length: 10 }, (_, index) => {
     const number = index + 1;
@@ -146,6 +83,12 @@ function accessSwitches() {
 }
 
 export function createDemoState() {
+  const racks = [
+    ...Array.from({ length: SERVER_RACK_COUNT }, (_, index) => serverRack(index + 1)),
+    networkRack(21, "NET-01"),
+    networkRack(22, "NET-02"),
+  ];
+  const occupancy = createDemoOccupancy(racks);
   const state = {
     version: 1,
     room: {
@@ -179,48 +122,10 @@ export function createDemoState() {
         data_source: "unknown",
       },
     ],
-    racks: [
-      ...Array.from({ length: SERVER_RACK_COUNT }, (_, index) => serverRack(index + 1)),
-      networkRack(21, "NET-01"),
-      networkRack(22, "NET-02"),
-    ],
-    devices: demoDevices(),
-    power_connections: [
-      {
-        device_id: "SRV-DEMO-10U",
-        source_id: "JG1",
-        rack_id: "CAB-09",
-        pdu_id: "CAB-09-PDU",
-        outlet: "P01",
-        data_source: "demo",
-      },
-      {
-        device_id: "SRV-DEMO-4U",
-        source_id: "JG2",
-        rack_id: "CAB-11",
-        pdu_id: "CAB-11-PDU",
-        outlet: "P03",
-        data_source: "demo",
-      },
-    ],
-    network_connections: [
-      {
-        device_id: "SRV-DEMO-10U",
-        device_port: "eth0",
-        switch_id: "ASW-05",
-        switch_port: "GE0/0/01",
-        vlan: "VLAN-109",
-        data_source: "demo",
-      },
-      {
-        device_id: "SRV-DEMO-4U",
-        device_port: "eth0",
-        switch_id: "ASW-06",
-        switch_port: "GE0/0/01",
-        vlan: "VLAN-111",
-        data_source: "demo",
-      },
-    ],
+    racks,
+    devices: occupancy.devices,
+    power_connections: occupancy.power_connections,
+    network_connections: occupancy.network_connections,
     topology: {
       network: {
         external_uplink: { label: "10G光纤接入", data_source: "design" },
@@ -235,6 +140,9 @@ export function createDemoState() {
     changes: [],
     audit: [],
     demo_conditions: [],
+    settings: {
+      placement: { default_strategy_id: "balanced_optimal" },
+    },
     service_health: {
       model: { status: "unknown", checked_at: null },
       collector: { status: "not_connected", checked_at: null },

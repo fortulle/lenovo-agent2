@@ -35,3 +35,30 @@ test("each access switch serves exactly two server racks with 24-port limits", (
     assert.equal(connected.reduce((sum, rack) => sum + rack.network_port_limit, 0), 48);
   }
 });
+
+test("seed represents a reproducible mixed-occupancy room", () => {
+  const state = createDemoState();
+  const serverRacks = state.racks.filter((rack) => rack.role === "server");
+  const usedByRack = serverRacks.map((rack) => state.devices
+    .filter((device) => device.rack_id === rack.id && device.status !== "cancelled")
+    .reduce((sum, device) => sum + device.u_size, 0));
+
+  assert.equal(usedByRack.reduce((sum, used) => sum + used, 0), 404);
+  assert.equal(usedByRack.filter((used) => used <= 4).length, 2);
+  assert.ok(usedByRack.some((used) => used >= 30));
+  assert.ok(state.devices.every((device) => Number.isInteger(device.start_u)));
+  assert.ok(state.devices.every((device) => ["normal", "important", "critical"].includes(device.criticality)));
+  assert.ok(state.devices.some((device) => device.replica_group));
+  assert.ok(state.devices.some((device) => device.movable && device.maintenance_window));
+  assert.equal(createDemoState().devices.length, state.devices.length);
+});
+
+test("seed includes two racks immediately below the rated-power warning line", () => {
+  const state = createDemoState();
+  const ratios = state.racks.filter((rack) => rack.role === "server").map((rack) => {
+    const used = state.devices.filter((device) => device.rack_id === rack.id)
+      .reduce((sum, device) => sum + device.rated_power_w, 0);
+    return used / rack.design_power_w;
+  });
+  assert.equal(ratios.filter((ratio) => ratio >= 0.78 && ratio < 0.8).length, 2);
+});
