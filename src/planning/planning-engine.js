@@ -93,23 +93,25 @@ function candidateReasons(request, candidate) {
   return reasons;
 }
 
-function scoreCandidates(state, request, candidates, { strategyId, weightMultipliers }) {
-  return candidates.map((candidate) => {
-    const evidence = candidateEvidence(state, request, candidate);
-    const scored = scoreCandidate(state, request, { ...candidate, evidence }, { strategyId, weightMultipliers });
-    return {
-      ...candidate,
-      evidence,
-      eligible: scored.eligible,
-      reason_code: scored.reason_code,
-      score: scored.score,
-      baseline_score: scored.score,
-      score_breakdown: scored.breakdown,
-      weights: scored.weights,
-      risk: candidate.actions.some((action) => action.type === "move_device") || candidate.validation.warnings.length > 0 ? "warning" : "safe",
-      reasons: candidateReasons(request, candidate),
-    };
-  });
+export function scorePlanningCandidate(state, request, candidate, { strategyId = DEFAULT_STRATEGY_ID, weightMultipliers = {} } = {}) {
+  const evidence = candidateEvidence(state, request, candidate);
+  const scored = scoreCandidate(state, request, { ...candidate, evidence }, { strategyId, weightMultipliers });
+  return {
+    ...candidate,
+    evidence,
+    eligible: scored.eligible,
+    reason_code: scored.reason_code,
+    score: scored.score,
+    baseline_score: candidate.baseline_score ?? scored.score,
+    score_breakdown: scored.breakdown,
+    weights: scored.weights,
+    risk: candidate.actions.some((action) => action.type === "move_device") || candidate.validation.warnings.length > 0 ? "warning" : "safe",
+    reasons: candidate.reasons ?? candidateReasons(request, candidate),
+  };
+}
+
+function scoreCandidates(state, request, candidates, options) {
+  return candidates.map((candidate) => scorePlanningCandidate(state, request, candidate, options));
 }
 
 export function createPlanningEngine({ validator = evaluateActions } = {}) {

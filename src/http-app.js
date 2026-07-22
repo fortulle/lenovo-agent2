@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createPlanningEngine } from "./planning/planning-engine.js";
 import { createSimulatedExecutionAdapter } from "./workflows/simulated-execution-adapter.js";
 import { createPlanService } from "./workflows/plan-service.js";
+import { createPlacementSettingsService } from "./settings/placement-settings-service.js";
 import { createTopologyService } from "./topology/topology-service.js";
 import { createAlarmEngine } from "./alarms/alarm-engine.js";
 import { createDiagnosisEngine } from "./alarms/diagnosis-engine.js";
@@ -36,7 +37,7 @@ const contentTypes = {
 };
 
 function errorStatus(code) {
-  if (["INVALID_JSON", "AGENT_INPUT_INVALID"].includes(code)) return 400;
+  if (["INVALID_JSON", "AGENT_INPUT_INVALID", "PLACEMENT_STRATEGY_INVALID"].includes(code)) return 400;
   if (code === "ASSISTANT_INPUT_INVALID") return 400;
   if (["AUTH_REQUIRED", "INVALID_CREDENTIALS"].includes(code)) return 401;
   if (["FORBIDDEN", "ORIGIN_MISMATCH"].includes(code)) return 403;
@@ -64,6 +65,7 @@ function serveStatic(pathname, response) {
 function requiresAdmin(method, pathname) {
   if (method !== "POST") return false;
   return pathname === "/api/plans"
+    || pathname === "/api/settings/placement-strategy"
     || /^\/api\/plans\/[^/]+\/confirm$/.test(pathname)
     || /^\/api\/alarms\/[^/]+\/(acknowledge|diagnose|remediation)$/.test(pathname)
     || /^\/api\/assistant\/proposals\/[^/]+\/plans$/.test(pathname)
@@ -85,6 +87,7 @@ export function createServerApp({
     executor: createSimulatedExecutionAdapter(),
     agentGateway,
   });
+  const placementSettingsService = createPlacementSettingsService({ repository });
   const topologyService = createTopologyService();
   const alarmEngine = createAlarmEngine({ repository });
   const diagnosisEngine = createDiagnosisEngine({
@@ -116,7 +119,7 @@ export function createServerApp({
   registerHealthRoutes(router, { repository, telemetryProvider, agentGateway });
   registerInventoryRoutes(router, { repository, telemetryProvider });
   registerTopologyRoutes(router, { repository, topologyService });
-  registerPlanRoutes(router, { repository, planService, diagnosisEngine });
+  registerPlanRoutes(router, { repository, planService, placementSettingsService, diagnosisEngine });
   registerAlarmRoutes(router, { repository, alarmEngine, diagnosisEngine });
   registerDemoRoutes(router, { repository, alarmEngine });
   registerAuditRoutes(router, { repository });

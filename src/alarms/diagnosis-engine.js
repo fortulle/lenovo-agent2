@@ -126,6 +126,7 @@ export function createDiagnosisEngine({
       storedDiagnosis.plan_id = plan.id;
       const storedPlan = draft.plans.find((item) => item.id === plan.id);
       storedPlan.base_version = afterPlan.version + 1;
+      storedPlan.snapshot_version = afterPlan.version + 1;
       draft.audit.push({
         id: `AUDIT-${idFactory()}`,
         entity_type: "alarm",
@@ -153,6 +154,7 @@ export function createDiagnosisEngine({
       alarm.status = "executing";
       const storedPlan = draft.plans.find((item) => item.id === planId);
       storedPlan.base_version = state.version + 1;
+      storedPlan.snapshot_version = state.version + 1;
     });
 
     const result = await planService.confirm(planId, actor);

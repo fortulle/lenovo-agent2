@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { evaluateActions } from "../domain/constraint-engine.js";
+import { scorePlanningCandidate } from "../planning/planning-engine.js";
 
 const transitions = {
   draft: ["planned"],
@@ -31,7 +32,9 @@ function selectedCandidate(planning, candidateId) {
   return planning.candidates.find((candidate) => candidate.id === candidateId) ?? null;
 }
 
-const immutableDeviceFields = ["id", "u_size", "rated_power_w", "real_power_w", "weight_kg", "network_ports"];
+const immutableDeviceFields = [
+  "id", "u_size", "rated_power_w", "real_power_w", "weight_kg", "network_ports", "business_id", "replica_group",
+];
 
 function expectedPlacedDevices(requestDevice) {
   const count = Math.max(1, Number(requestDevice.count || 1));
@@ -58,10 +61,12 @@ function preservesFacts(actions, requestDevice) {
   });
 }
 
-function agentContext(requestDevice, candidates) {
+function agentContext(requestDevice, planning) {
   return {
     request: clone(requestDevice),
-    candidates: candidates.map((candidate) => ({
+    strategy_id: planning.strategy_id,
+    strategy_weights: clone(planning.strategy_weights),
+    candidates: planning.candidates.map((candidate) => ({
       id: candidate.id,
       rack_id: candidate.rack_id,
       layer_id: candidate.layer_id,
@@ -69,73 +74,170 @@ function agentContext(requestDevice, candidates) {
       reasons: clone(candidate.reasons),
       actions: clone(candidate.actions),
       warnings: clone(candidate.validation.warnings),
+      score: candidate.score,
+      score_breakdown: clone(candidate.score_breakdown),
     })),
   };
 }
 
-async function applyAgentAdjustment({ state, requestDevice, planning, agentGateway }) {
+function actionEntityIssue(state, actions) {
+  for (const action of actions) {
+    if (!["place_device", "move_device", "set_dividers"].includes(action.type)) return "AGENT_RESPONSE_INVALID";
+    if (!state.racks.some((rack) => rack.id === action.rack_id)) return "AGENT_ENTITY_UNKNOWN";
+    if (action.type === "move_device" && !state.devices.some((device) => device.id === action.device_id)) return "AGENT_ENTITY_UNKNOWN";
+  }
+  return null;
+}
+
+function migrationImpact(state, actions, requestDevice) {
+  const moves = actions.filter((action) => action.type === "move_device");
+  if (moves.length === 0) return null;
+  const originals = moves.map((move) => state.devices.find((device) => device.id === move.device_id)).filter(Boolean);
+  const placement = actions.find((action) => action.type === "place_device");
+  return {
+    devices: originals.map((device) => device.id),
+    businesses: [...new Set(originals.map((device) => device.business_id).filter(Boolean))],
+    maintenance_window: originals.map((device) => device.maintenance_window).filter(Boolean).join("; ") || null,
+    steps: [
+      ...moves.map((move) => `Move ${move.device_id} to ${move.rack_id} U${move.start_u}`),
+      ...(placement ? [`Place ${requestDevice.id} in ${placement.rack_id} U${placement.start_u}`] : []),
+      "Verify power, network, and service health",
+    ],
+    rollback_actions: originals.map((device) => ({
+      type: "move_device",
+      device_id: device.id,
+      rack_id: device.rack_id,
+      layer_id: device.layer_id,
+      start_u: device.start_u,
+    })),
+  };
+}
+
+function interventionBase(agentGateway, status) {
+  let model = null;
+  try {
+    model = agentGateway?.describe?.().model ?? null;
+  } catch {
+    model = null;
+  }
+  return { status, model };
+}
+
+async function applyBoundedAgentIntervention({ state, requestDevice, planning, strategyId, agentGateway }) {
   const original = planning.candidates[0] ?? null;
   if (!original || typeof agentGateway?.adjustPlan !== "function") {
-    return { chosen: original, agent_status: agentGateway ? "available" : "not_configured", agent_adjustment: null };
+    const status = agentGateway ? "available" : "not_configured";
+    return {
+      chosen: original,
+      agent_status: status,
+      agent_adjustment: null,
+      agent_intervention: {
+        ...interventionBase(agentGateway, status),
+        baseline_candidate_id: original?.id ?? null,
+        final_candidate_id: original?.id ?? null,
+        requested_candidate_id: null,
+        weight_multipliers: {},
+        accepted_alternatives: [],
+        rejected_alternatives: [],
+      },
+    };
   }
 
   let adjustment;
   try {
-    adjustment = await agentGateway.adjustPlan(agentContext(requestDevice, planning.candidates));
+    adjustment = await agentGateway.adjustPlan(agentContext(requestDevice, planning));
   } catch (error) {
     return {
       chosen: original,
       agent_status: "degraded",
       agent_adjustment: { accepted: false, reason_code: error.code ?? "AGENT_UNAVAILABLE", reason: error.message },
-    };
-  }
-
-  const selected = adjustment.candidate_id
-    ? planning.candidates.find((candidate) => candidate.id === adjustment.candidate_id)
-    : null;
-  const actions = adjustment.actions.length > 0 ? adjustment.actions : selected?.actions;
-  if (!actions) {
-    return {
-      chosen: original,
-      agent_status: "healthy",
-      agent_adjustment: { accepted: false, reason_code: "AGENT_CANDIDATE_NOT_FOUND", reason: adjustment.reason },
-    };
-  }
-  if (!preservesFacts(actions, requestDevice)) {
-    return {
-      chosen: original,
-      agent_status: "healthy",
-      agent_adjustment: { accepted: false, reason_code: "AGENT_FACT_MUTATION", reason: adjustment.reason, proposed_actions: clone(actions) },
-    };
-  }
-
-  const validation = evaluateActions(state, actions);
-  if (!validation.allowed) {
-    return {
-      chosen: original,
-      agent_status: "healthy",
-      agent_adjustment: {
-        accepted: false,
-        reason_code: "AGENT_HARD_CONSTRAINT_BLOCKED",
-        reason: adjustment.reason,
-        blockers: clone(validation.blockers),
-        proposed_actions: clone(actions),
+      agent_intervention: {
+        ...interventionBase(agentGateway, "degraded"),
+        baseline_candidate_id: original.id,
+        final_candidate_id: original.id,
+        requested_candidate_id: null,
+        weight_multipliers: {},
+        accepted_alternatives: [],
+        rejected_alternatives: [],
+        reason_code: error.code ?? "AGENT_UNAVAILABLE",
       },
     };
   }
 
-  const base = selected ?? original;
-  return {
-    chosen: {
-      ...clone(base),
-      id: adjustment.candidate_id ?? `AGENT-${base.id}`,
+  const multipliers = adjustment.weight_multipliers ?? {};
+  const rescored = planning.candidates
+    .map((candidate) => scorePlanningCandidate(state, planning.request, candidate, {
+      strategyId,
+      weightMultipliers: multipliers,
+    }))
+    .filter((candidate) => candidate.eligible);
+  const requestedKnown = adjustment.candidate_id === null || adjustment.candidate_id === undefined
+    || planning.candidates.some((candidate) => candidate.id === adjustment.candidate_id);
+  const rejectedAlternatives = [];
+  if (!requestedKnown) rejectedAlternatives.push({ id: adjustment.candidate_id, reason_code: "AGENT_ENTITY_UNKNOWN" });
+  const acceptedAlternatives = [];
+
+  for (const alternative of adjustment.alternatives ?? []) {
+    const actions = alternative.actions ?? [];
+    const entityIssue = actionEntityIssue(state, actions);
+    if (entityIssue) {
+      rejectedAlternatives.push({ id: alternative.id, reason_code: entityIssue });
+      continue;
+    }
+    if (!preservesFacts(actions, requestDevice)) {
+      rejectedAlternatives.push({ id: alternative.id, reason_code: "AGENT_FACT_MUTATION" });
+      continue;
+    }
+    const validation = evaluateActions(state, actions);
+    if (!validation.allowed) {
+      rejectedAlternatives.push({
+        id: alternative.id,
+        reason_code: "AGENT_HARD_CONSTRAINT_BLOCKED",
+        blockers: clone(validation.blockers),
+      });
+      continue;
+    }
+    const placement = actions.find((action) => action.type === "place_device");
+    const candidate = scorePlanningCandidate(state, planning.request, {
+      id: alternative.id,
+      rack_id: placement?.rack_id ?? actions.find((action) => action.rack_id)?.rack_id ?? null,
+      layer_id: placement?.layer_id ?? actions.find((action) => action.layer_id)?.layer_id ?? null,
       actions: clone(actions),
       validation,
-      reasons: [...clone(base.reasons), `Agent调整：${adjustment.reason}`],
-      risk: actions.some((action) => action.type === "move_device") || validation.warnings.length > 0 ? "warning" : "safe",
-    },
+      reasons: [`Agent 调整：${alternative.reason}`],
+      impact: migrationImpact(state, actions, requestDevice),
+    }, { strategyId, weightMultipliers: multipliers });
+    if (!candidate.eligible) {
+      rejectedAlternatives.push({ id: alternative.id, reason_code: "AGENT_HARD_CONSTRAINT_BLOCKED" });
+      continue;
+    }
+    acceptedAlternatives.push(candidate);
+  }
+
+  const chosen = [...rescored, ...acceptedAlternatives]
+    .sort((left, right) => left.score - right.score || left.id.localeCompare(right.id))[0] ?? original;
+  const accepted = requestedKnown
+    && (Object.keys(multipliers).length > 0 || acceptedAlternatives.length > 0 || Boolean(adjustment.candidate_id));
+  const firstRejection = rejectedAlternatives[0] ?? null;
+  return {
+    chosen,
     agent_status: "healthy",
-    agent_adjustment: { accepted: true, reason_code: null, reason: adjustment.reason, proposed_actions: clone(actions) },
+    agent_adjustment: {
+      accepted,
+      reason_code: accepted ? null : firstRejection?.reason_code ?? null,
+      reason: adjustment.reason,
+      proposed_actions: acceptedAlternatives[0] ? clone(acceptedAlternatives[0].actions) : undefined,
+    },
+    agent_intervention: {
+      ...interventionBase(agentGateway, "healthy"),
+      reason: adjustment.reason,
+      baseline_candidate_id: original.id,
+      final_candidate_id: chosen.id,
+      requested_candidate_id: adjustment.candidate_id ?? null,
+      weight_multipliers: clone(multipliers),
+      accepted_alternatives: acceptedAlternatives.map((candidate) => ({ id: candidate.id, score: candidate.score })),
+      rejected_alternatives: rejectedAlternatives,
+    },
   };
 }
 
@@ -181,7 +283,7 @@ export function createPlanService({
       }
       try {
         const device = await agentGateway.extractRequest(request.text);
-        effectiveRequest = { kind: "placement", device, natural_language: request.text };
+        effectiveRequest = { kind: "placement", device, natural_language: request.text, strategy_id: request.strategy_id };
         extractionStatus = "healthy";
       } catch (error) {
         return {
@@ -194,9 +296,15 @@ export function createPlanService({
     }
 
     const state = repository.read();
+    const strategyId = effectiveRequest.kind === "placement"
+      ? effectiveRequest.strategy_id ?? state.settings?.placement?.default_strategy_id ?? "balanced_optimal"
+      : null;
     let planning;
     if (effectiveRequest.kind === "placement") {
-      planning = planner.recommend(state, effectiveRequest.device ?? {}, { limit: effectiveRequest.limit ?? 8 });
+      planning = planner.recommend(state, effectiveRequest.device ?? {}, {
+        limit: effectiveRequest.limit ?? 8,
+        strategyId,
+      });
     } else if (["alarm_remediation", "change"].includes(effectiveRequest.kind) && Array.isArray(effectiveRequest.actions)) {
       const validation = evaluateActions(state, effectiveRequest.actions);
       planning = {
@@ -221,8 +329,19 @@ export function createPlanService({
       planning.candidates = [preferred, ...planning.candidates.filter((candidate) => candidate.id !== preferred.id)];
     }
     const agentResult = effectiveRequest.kind === "placement"
-      ? await applyAgentAdjustment({ state, requestDevice: effectiveRequest.device ?? {}, planning, agentGateway })
-      : { chosen: planning.candidates[0] ?? null, agent_status: "not_used", agent_adjustment: null };
+      ? await applyBoundedAgentIntervention({
+        state,
+        requestDevice: effectiveRequest.device ?? {},
+        planning,
+        strategyId,
+        agentGateway,
+      })
+      : {
+        chosen: planning.candidates[0] ?? null,
+        agent_status: "not_used",
+        agent_adjustment: null,
+        agent_intervention: { status: "not_used", model: null, accepted_alternatives: [], rejected_alternatives: [] },
+      };
     const chosen = agentResult.chosen;
     const createdAt = now();
     const plan = {
@@ -234,8 +353,13 @@ export function createPlanService({
       created_at: createdAt,
       created_by: actor,
       base_version: state.version + 1,
+      snapshot_version: state.version + 1,
+      strategy_id: strategyId,
+      baseline_candidate_id: planning.candidates[0]?.id ?? null,
       original_candidates: clone(planning.candidates),
       selected_candidate_id: chosen?.id ?? null,
+      baseline_score: planning.candidates[0]?.score ?? null,
+      agent_score: chosen?.score ?? null,
       actions: clone(chosen?.actions ?? []),
       reasons: clone(chosen?.reasons ?? []),
       risk: chosen?.risk ?? "blocked",
@@ -246,6 +370,8 @@ export function createPlanService({
       execution: null,
       agent_status: extractionStatus ?? agentResult.agent_status,
       agent_adjustment: clone(agentResult.agent_adjustment),
+      agent_intervention: clone(agentResult.agent_intervention),
+      migration_impact: clone(chosen?.impact ?? null),
     };
 
     transition(plan, "planned", now);
@@ -261,7 +387,18 @@ export function createPlanService({
         action: "plan_created",
         actor,
         at: now(),
-        details: { status: plan.status, risk: plan.risk },
+        details: {
+          status: plan.status,
+          risk: plan.risk,
+          strategy_id: plan.strategy_id,
+          baseline_candidate_id: plan.baseline_candidate_id,
+          final_candidate_id: plan.selected_candidate_id,
+          agent_model: plan.agent_intervention?.model ?? null,
+          agent_status: plan.agent_intervention?.status ?? plan.agent_status,
+          weight_multipliers: clone(plan.agent_intervention?.weight_multipliers ?? {}),
+          accepted_alternative_ids: (plan.agent_intervention?.accepted_alternatives ?? []).map((item) => item.id),
+          rejected_alternative_ids: (plan.agent_intervention?.rejected_alternatives ?? []).map((item) => item.id),
+        },
       });
     });
 
@@ -284,10 +421,11 @@ export function createPlanService({
     if (plan.status !== "awaiting_confirmation") {
       throw workflowError("PLAN_NOT_CONFIRMABLE", `Plan ${id} is not confirmable`, { plan_id: id, status: plan.status });
     }
-    if (state.version !== plan.base_version) {
+    const snapshotVersion = plan.snapshot_version ?? plan.base_version;
+    if (state.version !== snapshotVersion) {
       throw workflowError("PLAN_STALE", `Plan ${id} was calculated from an older state`, {
         plan_id: id,
-        plan_version: plan.base_version,
+        plan_version: snapshotVersion,
         state_version: state.version,
       });
     }

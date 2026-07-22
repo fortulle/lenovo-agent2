@@ -97,3 +97,33 @@ test("simulated execution failure rolls back inventory and records failure", asy
   assert.equal(state.devices.length, deviceCount);
   assert.ok(state.audit.some((entry) => entry.entity_id === plan.id && entry.action === "plan_failed"));
 });
+
+test("request strategy overrides the stored default without mutating settings", async () => {
+  const { repository, service } = fixture();
+  const plan = await service.create({ kind: "placement", strategy_id: "load_balanced", device: sampleDevice() }, "planner");
+  assert.equal(plan.strategy_id, "load_balanced");
+  assert.equal(repository.read().settings.placement.default_strategy_id, "balanced_optimal");
+  assert.equal(plan.snapshot_version, plan.base_version);
+});
+
+test("invalid Agent alternative is audited and baseline remains confirmable", async () => {
+  const repository = createMemoryRepository(createDemoState());
+  const service = createPlanService({
+    repository,
+    planner: createPlanningEngine(),
+    executor: createSimulatedExecutionAdapter(),
+    agentGateway: { async adjustPlan() { return {
+      candidate_id: null,
+      reason: "Try an impossible position",
+      weight_multipliers: { business: 1.5 },
+      alternatives: [{ id: "BAD", reason: "overlap", actions: [{
+        type: "place_device", rack_id: "CAB-01", layer_id: "L01", start_u: 1,
+        device: { ...sampleDevice(), preferred_rack_ids: undefined, start_u: 1 },
+      }] }],
+    }; } },
+  });
+  const plan = await service.create({ kind: "placement", device: sampleDevice() }, "planner");
+  assert.equal(plan.status, "awaiting_confirmation");
+  assert.ok(plan.agent_intervention.rejected_alternatives.some((item) => item.id === "BAD"));
+  assert.ok(repository.read().audit.some((entry) => entry.entity_id === plan.id && entry.details.rejected_alternative_ids.includes("BAD")));
+});

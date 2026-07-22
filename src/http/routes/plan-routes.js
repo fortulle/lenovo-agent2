@@ -5,7 +5,13 @@ function gone() {
   throw Object.assign(new Error("Legacy batch execution is disabled; create and confirm a plan instead"), { code: "LEGACY_BATCH_DISABLED" });
 }
 
-export function registerPlanRoutes(router, { repository, planService, diagnosisEngine = null }) {
+export function registerPlanRoutes(router, { repository, planService, placementSettingsService, diagnosisEngine = null }) {
+  router.add("GET", "/api/settings/placement-strategy", () => placementSettingsService.get());
+  router.add("POST", "/api/settings/placement-strategy", async ({ request, context, readJsonBody }) => {
+    const body = await readJsonBody(request);
+    return placementSettingsService.update(body.strategy_id, context.actor);
+  });
+
   router.add("POST", "/api/plans", async ({ request, context, readJsonBody }) => ({
     status: 201,
     body: await planService.create(await readJsonBody(request), context.actor),

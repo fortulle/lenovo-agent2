@@ -178,18 +178,25 @@ test("plan service rejects Agent attempts to change measured device facts", asyn
       return {
         candidate_id: null,
         reason: "降低功率以通过校验",
-        actions: [{
-          type: "place_device",
-          rack_id: "CAB-01",
-          layer_id: "L02",
-          device: {
-            id: "FACT-GUARD",
-            u_size: 2,
-            rated_power_w: 100,
-            real_power_w: null,
-            weight_kg: 20,
-            network_ports: 2,
-          },
+        weight_multipliers: {},
+        alternatives: [{
+          id: "FACT-MUTATION",
+          reason: "mutate measured power",
+          actions: [{
+            type: "place_device",
+            rack_id: "CAB-01",
+            layer_id: "L02",
+            start_u: 13,
+            device: {
+              id: "FACT-GUARD",
+              u_size: 2,
+              start_u: 13,
+              rated_power_w: 100,
+              real_power_w: null,
+              weight_kg: 20,
+              network_ports: 2,
+            },
+          }],
         }],
       };
     },

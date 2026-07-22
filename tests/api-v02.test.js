@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withV02Server } from "./helpers.js";
+import { withAuthenticatedServer, withV02Server } from "./helpers.js";
 
 function placementRequest() {
   return {
@@ -115,5 +115,58 @@ test("demo reset restores seed state and records an administrative audit", async
 
     const audit = await request("/api/audit");
     assert.ok(audit.body.items.some((entry) => entry.action === "demo_state_reset"));
+  });
+});
+
+test("placement strategy settings are versioned and selected per plan", async () => {
+  await withV02Server(async ({ request }) => {
+    const initial = await request("/api/settings/placement-strategy");
+    assert.equal(initial.response.status, 200);
+    assert.equal(initial.body.default_strategy_id, "balanced_optimal");
+
+    const updated = await request("/api/settings/placement-strategy", {
+      method: "POST",
+      body: { strategy_id: "consolidated" },
+    });
+    assert.equal(updated.response.status, 200);
+    assert.equal(updated.body.default_strategy_id, "consolidated");
+    assert.ok(updated.body.state_version > initial.body.state_version);
+
+    const invalid = await request("/api/settings/placement-strategy", {
+      method: "POST",
+      body: { strategy_id: "unsafe_override" },
+    });
+    assert.equal(invalid.response.status, 400);
+    assert.equal(invalid.body.error, "PLACEMENT_STRATEGY_INVALID");
+
+    const created = await request("/api/plans", {
+      method: "POST",
+      body: { ...placementRequest(), strategy_id: "load_balanced" },
+    });
+    assert.equal(created.response.status, 201);
+    assert.equal(created.body.strategy_id, "load_balanced");
+    assert.equal(created.body.snapshot_version, created.body.base_version);
+
+    await request("/api/settings/placement-strategy", {
+      method: "POST",
+      body: { strategy_id: "balanced_optimal" },
+    });
+    const stale = await request(`/api/plans/${created.body.id}/confirm`, { method: "POST", body: {} });
+    assert.equal(stale.response.status, 409);
+    assert.equal(stale.body.error, "PLAN_STALE");
+  });
+});
+
+test("viewer reads but cannot change the default placement strategy", async () => {
+  await withAuthenticatedServer(async ({ login, request }) => {
+    const viewer = await login("viewer", "viewer-pass");
+    const readable = await request("/api/settings/placement-strategy", { cookie: viewer.cookie });
+    assert.equal(readable.response.status, 200);
+    const forbidden = await request("/api/settings/placement-strategy", {
+      method: "POST",
+      cookie: viewer.cookie,
+      body: { strategy_id: "load_balanced" },
+    });
+    assert.equal(forbidden.response.status, 403);
   });
 });
