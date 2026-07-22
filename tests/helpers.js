@@ -11,6 +11,7 @@ export async function withV02Server(assertions, overrides = {}) {
     telemetryProvider: overrides.telemetryProvider ?? createDemoTelemetryProvider(),
     agentGateway: overrides.agentGateway ?? null,
     auth: overrides.auth ?? null,
+    assistantSessionStore: overrides.assistantSessionStore,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
@@ -36,7 +37,7 @@ export async function withV02Server(assertions, overrides = {}) {
   }
 }
 
-export async function withAuthenticatedServer(assertions) {
+export async function withAuthenticatedServer(assertions, overrides = {}) {
   const auth = createSessionAuth({
     sessionSecret: "unit-test-session-secret",
     adminPassword: "admin-pass",
@@ -66,5 +67,5 @@ export async function withAuthenticatedServer(assertions) {
     }
 
     await assertions({ repository, request, login, baseUrl });
-  }, { auth });
+  }, { ...overrides, auth });
 }
