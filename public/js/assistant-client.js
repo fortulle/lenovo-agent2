@@ -29,7 +29,7 @@ export function createAssistantClient({
   onPlanCreated = () => {},
   setIntervalImpl = globalThis.setInterval.bind(globalThis),
   clearIntervalImpl = globalThis.clearInterval.bind(globalThis),
-  pollMs = 8_000,
+  pollMs = 30_000,
 } = {}) {
   const listeners = new Set();
   let state = initialState();

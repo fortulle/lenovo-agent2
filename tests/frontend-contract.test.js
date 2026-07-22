@@ -118,6 +118,8 @@ test("floating assistant is safely mounted with responsive control-room styling"
   assert.match(style, /assistant\.css/);
   assert.match(panel, /AI 助手/);
   assert.match(panel, /生成待确认方案/);
+  assert.match(panel, /draft\s*=\s*prompt\.value/);
+  assert.match(panel, /textarea\.value\s*=\s*draft/);
   assert.doesNotMatch(panel, /innerHTML/);
   assert.match(css, /\.assistant-launcher/);
   assert.match(css, /width:\s*min\(420px/);

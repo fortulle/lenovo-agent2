@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAssistantClient } from "../public/js/assistant-client.js";
 
-test("assistant client polls every eight seconds and advances its cursor", async () => {
+test("assistant client polls every thirty seconds and advances its cursor", async () => {
   let scheduled;
   const calls = [];
   const client = createAssistantClient({
@@ -27,7 +27,7 @@ test("assistant client polls every eight seconds and advances its cursor", async
   });
 
   await client.setSession({ authenticated: true, role: "admin" });
-  assert.equal(scheduled.delay, 8_000);
+  assert.equal(scheduled.delay, 30_000);
   await scheduled.callback();
 
   assert.equal(client.snapshot().cursor, 1);

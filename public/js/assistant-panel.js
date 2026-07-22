@@ -177,7 +177,7 @@ function panelHeader(state, client) {
   ]);
 }
 
-function composer(state, client) {
+function composer(state, client, { draft, onDraft }) {
   const textarea = h("textarea", {
     id: "assistant-prompt",
     name: "assistant-prompt",
@@ -186,13 +186,17 @@ function composer(state, client) {
     placeholder: "例如：CAB-09 还能上架一台 4U、1200W 的服务器吗？",
     disabled: state.sending,
   });
+  textarea.value = draft;
+  textarea.addEventListener("input", () => onDraft(textarea.value));
   const submit = async () => {
     const value = textarea.value.trim();
     if (!value || state.sending) return;
+    onDraft("");
     textarea.value = "";
     try {
       await client.send(value);
     } catch (error) {
+      onDraft(value);
       textarea.value = value;
       showToast(error.message ?? "AI 助手暂时不可用", "danger");
     }
@@ -227,10 +231,14 @@ function composer(state, client) {
 
 export function mountAssistantPanel(root, { client, onNavigate = () => {} }) {
   let state = client.snapshot();
+  let draft = "";
 
   function render() {
+    const prompt = root.querySelector("#assistant-prompt");
+    if (prompt && !state.sending) draft = prompt.value;
     root.hidden = !state.authenticated;
     if (!state.authenticated) {
+      draft = "";
       clear(root);
       return;
     }
@@ -256,7 +264,10 @@ export function mountAssistantPanel(root, { client, onNavigate = () => {} }) {
     }, [
       panelHeader(state, client),
       h("div", { className: "assistant-scroll", "aria-live": "polite" }, [timeline(state, client, onNavigate)]),
-      composer(state, client),
+      composer(state, client, {
+        draft,
+        onDraft(value) { draft = value; },
+      }),
     ]);
 
     clear(root, launcher, panel);
