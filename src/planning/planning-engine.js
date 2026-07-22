@@ -1,6 +1,6 @@
-import { applyActions, evaluateActions } from "../domain/constraint-engine.js";
-import { freeIntervals } from "../domain/rack-layout.js";
+import { evaluateActions } from "../domain/constraint-engine.js";
 import { generatePlacementCandidates } from "./candidate-generator.js";
+import { generateMigrationCandidates } from "./migration-planner.js";
 import { scoreCandidate } from "./strategy-scorer.js";
 import { DEFAULT_STRATEGY_ID, strategyProfile } from "./strategy-profiles.js";
 
@@ -93,54 +93,6 @@ function candidateReasons(request, candidate) {
   return reasons;
 }
 
-function migrationCandidates(state, request, validator) {
-  if (request.count !== 1) return [];
-  const candidates = [];
-  const serverRacks = state.racks.filter((rack) => rack.role === "server");
-  const movableDevices = state.devices.filter((device) => device.status !== "cancelled"
-    && device.movable && device.criticality !== "critical" && device.maintenance_window);
-
-  for (const movable of movableDevices) {
-    for (const destinationRack of serverRacks.filter((rack) => rack.id !== movable.rack_id)) {
-      let intervals;
-      try {
-        intervals = freeIntervals(
-          destinationRack,
-          state.devices.filter((device) => device.rack_id === destinationRack.id && device.status !== "cancelled"),
-        ).filter((interval) => interval.size_u >= movable.u_size && (movable.u_size !== 10 || interval.layer_id === "L01"));
-      } catch {
-        intervals = [];
-      }
-      for (const interval of intervals) {
-        const moveAction = {
-          type: "move_device",
-          device_id: movable.id,
-          rack_id: destinationRack.id,
-          layer_id: interval.layer_id,
-          start_u: interval.start_u,
-        };
-        if (!validator(state, [moveAction]).allowed) continue;
-        const movedState = applyActions(state, [moveAction]);
-        const placements = generatePlacementCandidates(movedState, request, { maxBeams: 16, validator })
-          .filter((candidate) => candidate.rack_id === movable.rack_id);
-        for (const placement of placements) {
-          const actions = [moveAction, ...placement.actions];
-          const validation = validator(state, actions);
-          if (!validation.allowed) continue;
-          candidates.push({
-            ...placement,
-            id: `MIGRATE-${movable.id}-${destinationRack.id}-${interval.layer_id}-${interval.start_u}-${placement.id}`,
-            actions,
-            validation,
-          });
-          if (candidates.length >= 32) return candidates;
-        }
-      }
-    }
-  }
-  return candidates;
-}
-
 function scoreCandidates(state, request, candidates, { strategyId, weightMultipliers }) {
   return candidates.map((candidate) => {
     const evidence = candidateEvidence(state, request, candidate);
@@ -176,11 +128,15 @@ export function createPlanningEngine({ validator = evaluateActions } = {}) {
           candidates: [],
           rejected_count: 1,
           rejection_summary: [{ code: "DEVICE_U_UNSUPPORTED", count: 1 }],
+          migration_assessments: [],
         };
       }
 
       const generated = generatePlacementCandidates(state, request, { maxBeams: 64, validator });
-      const withMigration = generated.length > 0 ? generated : migrationCandidates(state, request, validator);
+      const migration = generated.length > 0
+        ? { candidates: [], assessments: [] }
+        : generateMigrationCandidates(state, request, { maxCandidates: 32, validator });
+      const withMigration = generated.length > 0 ? generated : migration.candidates;
       const scored = scoreCandidates(state, request, withMigration, {
         strategyId,
         weightMultipliers: options.weightMultipliers ?? {},
@@ -199,6 +155,7 @@ export function createPlanningEngine({ validator = evaluateActions } = {}) {
         candidates: accepted.slice(0, limit),
         rejected_count: scored.length - accepted.length + (scored.length === 0 ? 1 : 0),
         rejection_summary: rejectionSummary,
+        migration_assessments: migration.assessments,
       };
     },
   };
