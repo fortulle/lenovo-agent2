@@ -1,6 +1,10 @@
 import { clear, emptyState, h, loadingState, statusBadge } from "./components.js";
+import { createAssistantClient } from "./assistant-client.js";
+import { mountAssistantPanel } from "./assistant-panel.js";
 import {
+  adoptAssistantPlan,
   bootstrap,
+  getAssistantUiContext,
   getState,
   loadAudit,
   loadRack,
@@ -26,6 +30,7 @@ const loginForm = document.querySelector("#login-form");
 const loginError = document.querySelector("#login-error");
 const sessionSummary = document.querySelector("#session-summary");
 const logoutButton = document.querySelector("#logout-button");
+const assistantRoot = document.querySelector("#assistant-root");
 
 const titles = {
   overview: "机房总览",
@@ -39,6 +44,24 @@ const titles = {
 let requestedRackId = null;
 let requestedTopology = false;
 let auditLoaded = false;
+let assistantSessionKey = null;
+
+const assistantClient = createAssistantClient({
+  getUiContext: getAssistantUiContext,
+  onPlanCreated: adoptAssistantPlan,
+});
+
+mountAssistantPanel(assistantRoot, {
+  client: assistantClient,
+  onNavigate(reference) {
+    if (reference.type === "rack") setRoute("rack", reference.id);
+    else if (reference.type === "device") setRoute("topology", reference.id);
+    else if (reference.type === "alarm") setRoute("alarms", reference.id);
+    else if (reference.type === "plan") setRoute("agent", reference.id);
+    else setRoute("audit", reference.id);
+    assistantClient.setOpen(false);
+  },
+});
 
 function topLevelRoute(route) {
   return route.name === "rack" ? "overview" : route.name;
@@ -54,6 +77,11 @@ function renderStatus(state) {
 
 function render() {
   const state = getState();
+  const nextAssistantSessionKey = `${state.session.authenticated}:${state.session.actor ?? ""}:${state.session.role ?? ""}`;
+  if (nextAssistantSessionKey !== assistantSessionKey) {
+    assistantSessionKey = nextAssistantSessionKey;
+    void assistantClient.setSession(state.session);
+  }
   loginPanel.classList.toggle("is-hidden", state.session.authenticated);
   document.querySelector("#app-shell").classList.toggle("is-locked", !state.session.authenticated);
   logoutButton.hidden = !state.session.authenticated;

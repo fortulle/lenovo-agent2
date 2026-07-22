@@ -12,6 +12,7 @@ test("browser shell exposes the complete management navigation and overlay roots
   assert.match(html, /id="login-panel"/);
   assert.match(html, /id="dialog-root"/);
   assert.match(html, /id="toast-root"/);
+  assert.match(html, /id="assistant-root"/);
 });
 
 test("frontend is split into safe API, state, component, overview, and rack modules", () => {
@@ -79,4 +80,25 @@ test("state and application register planning, topology, alarms, and audit views
   assert.match(state, /export async function createPlan/);
   assert.match(state, /export async function confirmPlan/);
   assert.match(state, /export async function resetDemoState/);
+});
+
+test("floating assistant is safely mounted with responsive control-room styling", () => {
+  assert.equal(existsSync("public/js/assistant-panel.js"), true);
+  assert.equal(existsSync("public/css/assistant.css"), true);
+  const index = read("public/index.html");
+  const app = read("public/js/app.js");
+  const style = read("public/css/style.css");
+  const panel = read("public/js/assistant-panel.js");
+  const css = read("public/css/assistant.css");
+
+  assert.match(index, /id="assistant-root"/);
+  assert.match(app, /createAssistantClient/);
+  assert.match(app, /mountAssistantPanel/);
+  assert.match(style, /assistant\.css/);
+  assert.match(panel, /AI 助手/);
+  assert.match(panel, /生成待确认方案/);
+  assert.doesNotMatch(panel, /innerHTML/);
+  assert.match(css, /\.assistant-launcher/);
+  assert.match(css, /width:\s*min\(420px/);
+  assert.match(css, /@media\s*\(max-width:\s*650px\)/);
 });
