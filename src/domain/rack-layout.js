@@ -36,6 +36,9 @@ export function deriveLayers(rack) {
       end_u: endU,
       capacity_u: capacityU,
       reserve_u: reserveU,
+      reserve_start_u: endU - reserveU + 1,
+      reserve_end_u: endU,
+      usable_end_u: endU - reserveU,
       usable_u: Math.max(0, capacityU - reserveU),
     };
   });
@@ -44,44 +47,90 @@ export function deriveLayers(rack) {
 export function packDevices(rack, devices) {
   const layers = deriveLayers(rack);
   const layerById = new Map(layers.map((layer) => [layer.id, layer]));
-  const placements = [];
-
-  for (const layer of layers) {
-    const layerDevices = devices
-      .filter((device) => device.layer_id === layer.id && device.status !== "cancelled")
-      .sort((left, right) => Number(right.u_size) - Number(left.u_size) || left.id.localeCompare(right.id));
-    let nextU = layer.start_u;
-
-    for (const device of layerDevices) {
-      const sizeU = Number(device.u_size);
-      if (!Number.isInteger(sizeU) || sizeU <= 0) {
-        throw layoutError("DEVICE_U_INVALID", `${device.id} has an invalid U size`, { device_id: device.id });
-      }
-      if (nextU + sizeU - 1 > layer.start_u + layer.usable_u - 1) {
-        throw layoutError("LAYER_U_EXCEEDED", `${rack.id} ${layer.id} exceeds usable U capacity`, {
+  const placements = devices
+    .filter((device) => device.status !== "cancelled")
+    .map((device) => {
+      const layer = layerById.get(device.layer_id);
+      if (!layer) {
+        throw layoutError("LAYER_NOT_FOUND", `${device.layer_id} does not exist in ${rack.id}`, {
           rack_id: rack.id,
-          layer_id: layer.id,
+          layer_id: device.layer_id,
+          device_id: device.id,
         });
       }
-      placements.push({
+      const startU = Number(device.start_u);
+      const sizeU = Number(device.u_size);
+      if (!Number.isInteger(startU) || !Number.isInteger(sizeU) || sizeU <= 0) {
+        throw layoutError("DEVICE_U_INVALID", `${device.id} has an invalid U range`, { device_id: device.id });
+      }
+      const endU = startU + sizeU - 1;
+      if (startU < layer.start_u || endU > layer.end_u) {
+        throw layoutError("DEVICE_LAYER_RANGE_INVALID", `${device.id} crosses ${layer.id}`, {
+          rack_id: rack.id,
+          layer_id: layer.id,
+          device_id: device.id,
+        });
+      }
+      if (endU >= layer.reserve_start_u) {
+        throw layoutError("LAYER_RESERVE_OCCUPIED", `${device.id} occupies the reserved U interval`, {
+          rack_id: rack.id,
+          layer_id: layer.id,
+          device_id: device.id,
+        });
+      }
+      return {
         device_id: device.id,
         rack_id: rack.id,
         layer_id: layer.id,
-        start_u: nextU,
-        end_u: nextU + sizeU - 1,
+        start_u: startU,
+        end_u: endU,
+      };
+    })
+    .sort((left, right) => left.start_u - right.start_u || left.device_id.localeCompare(right.device_id));
+
+  for (let index = 1; index < placements.length; index += 1) {
+    const previous = placements[index - 1];
+    const current = placements[index];
+    if (previous.end_u >= current.start_u) {
+      throw layoutError("DEVICE_U_OVERLAP", `${previous.device_id} overlaps ${current.device_id}`, {
+        rack_id: rack.id,
+        layer_id: current.layer_id,
+        device_id: current.device_id,
       });
-      nextU += sizeU;
     }
   }
-
-  const unknownLayer = devices.find((device) => device.status !== "cancelled" && !layerById.has(device.layer_id));
-  if (unknownLayer) {
-    throw layoutError("LAYER_NOT_FOUND", `${unknownLayer.layer_id} does not exist in ${rack.id}`, {
-      rack_id: rack.id,
-      layer_id: unknownLayer.layer_id,
-      device_id: unknownLayer.id,
-    });
-  }
-
   return placements;
+}
+
+export function freeIntervals(rack, devices) {
+  const placements = packDevices(rack, devices);
+  return deriveLayers(rack).flatMap((layer) => {
+    const occupied = placements.filter((placement) => placement.layer_id === layer.id);
+    const intervals = [];
+    let cursor = layer.start_u;
+
+    for (const placement of occupied) {
+      if (cursor < placement.start_u) {
+        intervals.push({
+          rack_id: rack.id,
+          layer_id: layer.id,
+          start_u: cursor,
+          end_u: placement.start_u - 1,
+          size_u: placement.start_u - cursor,
+        });
+      }
+      cursor = placement.end_u + 1;
+    }
+
+    if (cursor <= layer.usable_end_u) {
+      intervals.push({
+        rack_id: rack.id,
+        layer_id: layer.id,
+        start_u: cursor,
+        end_u: layer.usable_end_u,
+        size_u: layer.usable_end_u - cursor + 1,
+      });
+    }
+    return intervals;
+  });
 }

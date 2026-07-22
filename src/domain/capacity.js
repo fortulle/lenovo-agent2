@@ -1,4 +1,4 @@
-import { deriveLayers } from "./rack-layout.js";
+import { deriveLayers, freeIntervals } from "./rack-layout.js";
 
 function sum(items, field) {
   return items.reduce((total, item) => total + Number(item[field] || 0), 0);
@@ -12,6 +12,7 @@ export function capacitySnapshot(state, rackId) {
 
   const devices = state.devices.filter((device) => device.rack_id === rackId && device.status !== "cancelled");
   const layers = deriveLayers(rack);
+  const intervals = freeIntervals(rack, devices);
   const hasCompleteRealPower = devices.length > 0
     && devices.every((device) => Number.isFinite(device.real_power_w));
 
@@ -28,9 +29,15 @@ export function capacitySnapshot(state, rackId) {
     max_weight_kg: rack.max_weight_kg,
     used_ports: sum(devices, "network_ports"),
     port_limit: rack.network_port_limit,
-    layers: layers.map((layer) => ({
-      ...layer,
-      used_u: sum(devices.filter((device) => device.layer_id === layer.id), "u_size"),
-    })),
+    largest_contiguous_u: Math.max(0, ...intervals.map((interval) => interval.size_u)),
+    layers: layers.map((layer) => {
+      const layerIntervals = intervals.filter((interval) => interval.layer_id === layer.id);
+      return {
+        ...layer,
+        used_u: sum(devices.filter((device) => device.layer_id === layer.id), "u_size"),
+        free_intervals: layerIntervals,
+        largest_contiguous_u: Math.max(0, ...layerIntervals.map((interval) => interval.size_u)),
+      };
+    }),
   };
 }
