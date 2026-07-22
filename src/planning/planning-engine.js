@@ -1,5 +1,8 @@
 import { applyActions, evaluateActions } from "../domain/constraint-engine.js";
-import { deriveLayers, freeIntervals } from "../domain/rack-layout.js";
+import { freeIntervals } from "../domain/rack-layout.js";
+import { generatePlacementCandidates } from "./candidate-generator.js";
+import { scoreCandidate } from "./strategy-scorer.js";
+import { DEFAULT_STRATEGY_ID, strategyProfile } from "./strategy-profiles.js";
 
 function normalizeRequest(request = {}) {
   return {
@@ -11,205 +14,126 @@ function normalizeRequest(request = {}) {
     real_power_w: request.real_power_w ?? null,
     weight_kg: Number(request.weight_kg || 0),
     network_ports: Number(request.network_ports || 0),
+    business_id: request.business_id ?? request.business ?? null,
+    replica_group: request.replica_group ?? null,
     preferred_rack_ids: Array.isArray(request.preferred_rack_ids) ? request.preferred_rack_ids : [],
   };
 }
 
-function deviceFor(request, index, startU) {
-  const suffix = request.count > 1 ? `-${index + 1}` : "";
+function uniquePlacementRacks(actions) {
+  return [...new Set(actions.filter((action) => action.type === "place_device").map((action) => action.rack_id))];
+}
+
+function sourceImbalance(state, projectedDevices) {
+  const sources = new Map();
+  for (const rack of state.racks.filter((item) => item.role === "server")) {
+    const current = sources.get(rack.source_id) ?? { used: 0, capacity: 0 };
+    current.capacity += Number(rack.design_power_w);
+    current.used += projectedDevices
+      .filter((device) => device.rack_id === rack.id && device.status !== "cancelled")
+      .reduce((sum, device) => sum + Number(device.rated_power_w ?? 0), 0);
+    sources.set(rack.source_id, current);
+  }
+  const ratios = [...sources.values()].map((source) => source.capacity > 0 ? source.used / source.capacity : 0);
+  return ratios.length > 0 ? Math.max(...ratios) - Math.min(...ratios) : 0;
+}
+
+function candidateEvidence(state, request, candidate) {
+  const rackIds = uniquePlacementRacks(candidate.actions);
+  const snapshots = rackIds.map((rackId) => candidate.validation.after[rackId]).filter((item) => item && !item.invalid);
+  const ratio = (usedKey, capacityKey) => snapshots.length > 0
+    ? Math.max(...snapshots.map((snapshot) => Number(snapshot[capacityKey]) > 0
+      ? Number(snapshot[usedKey]) / Number(snapshot[capacityKey])
+      : 0))
+    : 1;
+  const existingBusinessRacks = new Set(state.devices
+    .filter((device) => request.business_id && device.business_id === request.business_id && device.status !== "cancelled")
+    .map((device) => device.rack_id));
+  const existingBusinessSwitches = new Set(state.racks
+    .filter((rack) => existingBusinessRacks.has(rack.id))
+    .map((rack) => rack.network_switch_id));
+  const businessMisses = request.business_id && existingBusinessRacks.size > 0
+    ? rackIds.filter((rackId) => !existingBusinessRacks.has(rackId)).length / Math.max(1, rackIds.length)
+    : 0;
+  const linkMisses = request.business_id && existingBusinessSwitches.size > 0
+    ? rackIds.filter((rackId) => {
+      const rack = state.racks.find((item) => item.id === rackId);
+      return !existingBusinessSwitches.has(rack?.network_switch_id);
+    }).length / Math.max(1, rackIds.length)
+    : 0;
+
   return {
-    ...structuredClone(request),
-    id: `${request.id}${suffix}`,
-    count: undefined,
-    preferred_rack_ids: undefined,
-    start_u: startU,
-    status: "pending",
-    data_source: "demo",
+    projected_ratios: {
+      power: ratio("rated_power_used_w", "design_power_w"),
+      u: ratio("used_u", "usable_u"),
+      weight: ratio("used_weight_kg", "max_weight_kg"),
+      ports: ratio("used_ports", "port_limit"),
+    },
+    largest_contiguous_u_after: snapshots.length > 0
+      ? Math.min(...snapshots.map((snapshot) => Number(snapshot.largest_contiguous_u ?? 0)))
+      : 0,
+    activated_empty_rack: rackIds.some((rackId) => !state.devices.some((device) => device.rack_id === rackId && device.status !== "cancelled")),
+    business_distance: businessMisses,
+    link_distance: linkMisses,
+    source_imbalance: sourceImbalance(state, candidate.validation.projected_devices ?? state.devices),
+    migration_count: candidate.actions.filter((action) => action.type === "move_device").length,
   };
 }
 
-function placementActions(state, request, rackId, layerId, prefixActions = []) {
-  let projected = prefixActions.length ? applyActions(state, prefixActions) : structuredClone(state);
-  const actions = [];
-  for (let index = 0; index < request.count; index += 1) {
-    const rack = projected.racks.find((item) => item.id === rackId);
-    const devices = projected.devices.filter((device) => device.rack_id === rackId && device.status !== "cancelled");
-    let interval = null;
-    try {
-      interval = freeIntervals(rack, devices)
-        .find((item) => item.layer_id === layerId && item.size_u >= request.u_size) ?? null;
-    } catch {
-      interval = null;
-    }
-    const layer = deriveLayers(rack).find((item) => item.id === layerId);
-    const startU = interval?.start_u ?? layer?.start_u ?? 1;
-    const device = deviceFor(request, index, startU);
-    const action = {
-      type: "place_device",
-      rack_id: rackId,
-      layer_id: layerId,
-      start_u: startU,
-      device,
-    };
-    actions.push(action);
-    projected = applyActions(projected, [action]);
-  }
-  return actions;
-}
-
-function remainingU(validation, rackId) {
-  const snapshot = validation.after[rackId];
-  return snapshot ? snapshot.usable_u - snapshot.used_u : 0;
-}
-
-function scoreCandidate(request, rackId, actions, validation) {
-  const snapshot = validation.after[rackId];
-  const preferred = request.preferred_rack_ids.includes(rackId) ? -1_000 : 0;
-  const powerPressure = snapshot ? Math.round((snapshot.rated_power_used_w / snapshot.design_power_w) * 100) : 100;
-  const spacePressure = Math.max(0, 40 - remainingU(validation, rackId));
-  const dividerPenalty = actions.some((action) => action.type === "set_dividers") ? 30 : 0;
-  const migrationPenalty = actions.filter((action) => action.type === "move_device").length * 100;
-  return preferred + powerPressure + spacePressure + dividerPenalty + migrationPenalty + validation.warnings.length * 20;
-}
-
-function candidate({ id, state, request, rackId, layerId, actions, validator, reason }) {
-  const validation = validator(state, actions);
-  const hasMigration = actions.some((action) => action.type === "move_device");
-  const hasDivider = actions.some((action) => action.type === "set_dividers");
+function candidateReasons(request, candidate) {
+  const hasDivider = candidate.actions.some((action) => action.type === "set_dividers");
+  const hasMigration = candidate.actions.some((action) => action.type === "move_device");
   const reasons = [
     `输入参数：${request.u_size}U / ${request.rated_power_w}W / ${request.weight_kg}KG / ${request.network_ports}端口 × ${request.count}`,
-    reason,
+    `使用 ${candidate.rack_id} ${candidate.layer_id} 的真实连续空闲 U 位`,
   ];
-  if (request.preferred_rack_ids.includes(rackId)) reasons.push(`命中优选机柜 ${rackId}`);
-  if (hasDivider) reasons.push("调整可移动隔板以满足每层一次2U预留");
-  if (hasMigration) reasons.push("容量紧张，需要跨机柜迁移现有设备");
-
-  return {
-    id,
-    rack_id: rackId,
-    layer_id: layerId,
-    score: scoreCandidate(request, rackId, actions, validation),
-    risk: hasMigration || validation.warnings.length > 0 ? "warning" : "safe",
-    reasons,
-    actions,
-    validation,
-  };
-}
-
-function allowedLayers(rack, request) {
-  const layers = deriveLayers(rack);
-  return request.u_size === 10 ? layers.filter((layer) => layer.id === "L01") : layers;
-}
-
-function directCandidates(state, request, validator) {
-  const candidates = [];
-  for (const rack of state.racks.filter((item) => item.role === "server")) {
-    for (const layer of allowedLayers(rack, request)) {
-      const actions = placementActions(state, request, rack.id, layer.id);
-      candidates.push(candidate({
-        id: `DIRECT-${rack.id}-${layer.id}`,
-        state,
-        request,
-        rackId: rack.id,
-        layerId: layer.id,
-        actions,
-        validator,
-        reason: `使用 ${rack.id} ${layer.id} 的现有分层`,
-      }));
-    }
-  }
-  return candidates;
-}
-
-function dividerLayoutFor(layerId, requiredU) {
-  if (layerId === "L01" || requiredU <= 10 || requiredU > 26) return null;
-  const targetIndex = Number(layerId.slice(-1)) - 2;
-  const sizes = [0, 0, 0];
-  sizes[targetIndex] = requiredU;
-  const remaining = 30 - requiredU;
-  const otherIndexes = [0, 1, 2].filter((index) => index !== targetIndex);
-  sizes[otherIndexes[0]] = Math.floor(remaining / 2);
-  sizes[otherIndexes[1]] = Math.ceil(remaining / 2);
-  if (sizes.some((size) => size < 2)) return null;
-  return [12, 12 + sizes[0], 12 + sizes[0] + sizes[1]];
-}
-
-function dividerCandidates(state, request, validator) {
-  if (request.u_size === 10) return [];
-  const requiredU = request.u_size * request.count + 2;
-  const candidates = [];
-
-  for (const rack of state.racks.filter((item) => item.role === "server")) {
-    for (const layerId of ["L02", "L03", "L04"]) {
-      const dividersU = dividerLayoutFor(layerId, requiredU);
-      if (!dividersU || dividersU.every((value, index) => value === rack.dividers_u[index])) continue;
-      const actions = [
-        { type: "set_dividers", rack_id: rack.id, dividers_u: dividersU },
-        ...placementActions(state, request, rack.id, layerId, [
-          { type: "set_dividers", rack_id: rack.id, dividers_u: dividersU },
-        ]),
-      ];
-      candidates.push(candidate({
-        id: `DIVIDER-${rack.id}-${layerId}-${dividersU.join("-")}`,
-        state,
-        request,
-        rackId: rack.id,
-        layerId,
-        actions,
-        validator,
-        reason: `将 ${rack.id} 隔板调整为 ${dividersU.join(" / ")}U`,
-      }));
-    }
-  }
-  return candidates;
+  if (request.preferred_rack_ids.includes(candidate.rack_id)) reasons.push(`命中优选机柜 ${candidate.rack_id}`);
+  if (hasDivider) reasons.push("调整可移动隔板后重新验证现有固定设备与预留区");
+  if (hasMigration) reasons.push("容量紧张，需要跨机柜迁移一台符合维护条件的设备");
+  return reasons;
 }
 
 function migrationCandidates(state, request, validator) {
+  if (request.count !== 1) return [];
   const candidates = [];
   const serverRacks = state.racks.filter((rack) => rack.role === "server");
+  const movableDevices = state.devices.filter((device) => device.status !== "cancelled"
+    && device.movable && device.criticality !== "critical" && device.maintenance_window);
 
-  for (const targetRack of serverRacks) {
-    const targetLayers = allowedLayers(targetRack, request);
-    for (const targetLayer of targetLayers) {
-      const movableDevices = state.devices.filter((device) => device.rack_id === targetRack.id && device.layer_id === targetLayer.id && device.status !== "cancelled");
-      for (const movable of movableDevices) {
-        for (const destinationRack of serverRacks.filter((rack) => rack.id !== targetRack.id)) {
-          for (const destinationLayer of allowedLayers(destinationRack, { ...request, u_size: movable.u_size, count: 1 })) {
-            let destinationInterval;
-            try {
-              destinationInterval = freeIntervals(
-                destinationRack,
-                state.devices.filter((device) => device.rack_id === destinationRack.id && device.status !== "cancelled"),
-              ).find((item) => item.layer_id === destinationLayer.id && item.size_u >= movable.u_size);
-            } catch {
-              destinationInterval = null;
-            }
-            if (!destinationInterval) continue;
-            const moveAction = {
-              type: "move_device",
-              device_id: movable.id,
-              rack_id: destinationRack.id,
-              layer_id: destinationLayer.id,
-              start_u: destinationInterval.start_u,
-            };
-            const movedState = applyActions(state, [moveAction]);
-            const actions = [
-              moveAction,
-              ...placementActions(movedState, request, targetRack.id, targetLayer.id),
-            ];
-            const planned = candidate({
-              id: `MIGRATE-${movable.id}-${destinationRack.id}-${destinationLayer.id}`,
-              state,
-              request,
-              rackId: targetRack.id,
-              layerId: targetLayer.id,
-              actions,
-              validator,
-              reason: `将 ${movable.id} 迁移到 ${destinationRack.id} ${destinationLayer.id}`,
-            });
-            candidates.push(planned);
-            if (planned.validation.allowed && candidates.filter((item) => item.validation.allowed).length >= 32) return candidates;
-          }
+  for (const movable of movableDevices) {
+    for (const destinationRack of serverRacks.filter((rack) => rack.id !== movable.rack_id)) {
+      let intervals;
+      try {
+        intervals = freeIntervals(
+          destinationRack,
+          state.devices.filter((device) => device.rack_id === destinationRack.id && device.status !== "cancelled"),
+        ).filter((interval) => interval.size_u >= movable.u_size && (movable.u_size !== 10 || interval.layer_id === "L01"));
+      } catch {
+        intervals = [];
+      }
+      for (const interval of intervals) {
+        const moveAction = {
+          type: "move_device",
+          device_id: movable.id,
+          rack_id: destinationRack.id,
+          layer_id: interval.layer_id,
+          start_u: interval.start_u,
+        };
+        if (!validator(state, [moveAction]).allowed) continue;
+        const movedState = applyActions(state, [moveAction]);
+        const placements = generatePlacementCandidates(movedState, request, { maxBeams: 16, validator })
+          .filter((candidate) => candidate.rack_id === movable.rack_id);
+        for (const placement of placements) {
+          const actions = [moveAction, ...placement.actions];
+          const validation = validator(state, actions);
+          if (!validation.allowed) continue;
+          candidates.push({
+            ...placement,
+            id: `MIGRATE-${movable.id}-${destinationRack.id}-${interval.layer_id}-${interval.start_u}-${placement.id}`,
+            actions,
+            validation,
+          });
+          if (candidates.length >= 32) return candidates;
         }
       }
     }
@@ -217,30 +141,64 @@ function migrationCandidates(state, request, validator) {
   return candidates;
 }
 
+function scoreCandidates(state, request, candidates, { strategyId, weightMultipliers }) {
+  return candidates.map((candidate) => {
+    const evidence = candidateEvidence(state, request, candidate);
+    const scored = scoreCandidate(state, request, { ...candidate, evidence }, { strategyId, weightMultipliers });
+    return {
+      ...candidate,
+      evidence,
+      eligible: scored.eligible,
+      reason_code: scored.reason_code,
+      score: scored.score,
+      baseline_score: scored.score,
+      score_breakdown: scored.breakdown,
+      weights: scored.weights,
+      risk: candidate.actions.some((action) => action.type === "move_device") || candidate.validation.warnings.length > 0 ? "warning" : "safe",
+      reasons: candidateReasons(request, candidate),
+    };
+  });
+}
+
 export function createPlanningEngine({ validator = evaluateActions } = {}) {
   return {
-    recommend(state, rawRequest, { limit = 8 } = {}) {
+    recommend(state, rawRequest, options = {}) {
       const request = normalizeRequest(rawRequest);
+      const strategyId = options.strategyId ?? DEFAULT_STRATEGY_ID;
+      const limit = Math.max(1, Number(options.limit) || 8);
+      strategyProfile(strategyId);
+
       if (!Number.isInteger(request.u_size) || request.u_size <= 0 || request.u_size > 10) {
-        return { request, candidates: [], rejected_count: 1 };
+        return {
+          request,
+          strategy_id: strategyId,
+          strategy_weights: strategyProfile(strategyId).weights,
+          candidates: [],
+          rejected_count: 1,
+          rejection_summary: [{ code: "DEVICE_U_UNSUPPORTED", count: 1 }],
+        };
       }
 
-      const direct = directCandidates(state, request, validator);
-      const divider = dividerCandidates(state, request, validator);
-      const firstPass = [...direct, ...divider];
-      const migration = firstPass.some((item) => item.validation.allowed)
-        ? []
-        : migrationCandidates(state, request, validator);
-      const generated = [...firstPass, ...migration];
-      const accepted = generated.filter((item) => item.validation.allowed);
-      const candidates = accepted
-        .sort((left, right) => left.score - right.score || left.id.localeCompare(right.id))
-        .slice(0, Math.max(1, Number(limit) || 8));
+      const generated = generatePlacementCandidates(state, request, { maxBeams: 64, validator });
+      const withMigration = generated.length > 0 ? generated : migrationCandidates(state, request, validator);
+      const scored = scoreCandidates(state, request, withMigration, {
+        strategyId,
+        weightMultipliers: options.weightMultipliers ?? {},
+      });
+      const accepted = scored
+        .filter((candidate) => candidate.eligible)
+        .sort((left, right) => left.score - right.score || left.id.localeCompare(right.id));
+      const rejectionSummary = accepted.length === 0
+        ? [{ code: withMigration.length > 0 ? "STRATEGY_INELIGIBLE" : "NO_CONTIGUOUS_INTERVAL", count: Math.max(1, withMigration.length) }]
+        : [];
 
       return {
         request,
-        candidates,
-        rejected_count: generated.length - accepted.length,
+        strategy_id: strategyId,
+        strategy_weights: accepted[0]?.weights ?? strategyProfile(strategyId).weights,
+        candidates: accepted.slice(0, limit),
+        rejected_count: scored.length - accepted.length + (scored.length === 0 ? 1 : 0),
+        rejection_summary: rejectionSummary,
       };
     },
   };

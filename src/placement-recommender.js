@@ -47,6 +47,8 @@ export function recommendPlacement(data, rawSpec, options = {}) {
   };
   const result = createPlanningEngine().recommend(state, request, {
     limit: options.limit ?? rawSpec.limit ?? 8,
+    strategyId: options.strategyId ?? rawSpec.strategy_id,
+    weightMultipliers: options.weightMultipliers,
   });
   const items = result.candidates.map((candidate) => legacyItem(state, candidate));
 
@@ -56,6 +58,9 @@ export function recommendPlacement(data, rawSpec, options = {}) {
     unavailable_constraints: ["REAL_POWER_TELEMETRY", "VERIFIED_REDUNDANCY"],
     candidates: result.candidates,
     items,
+    strategy_id: result.strategy_id,
+    strategy_weights: result.strategy_weights,
+    rejection_summary: result.rejection_summary,
     rejected_count: result.rejected_count,
   };
 }

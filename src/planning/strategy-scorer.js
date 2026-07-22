@@ -34,7 +34,7 @@ function metricInputs(request, candidate) {
   return {
     preferred: { raw: preferredMiss ? 1 : 0, normalized: preferredMiss ? 100 : 0 },
     business: { raw: Number(evidence.business_distance ?? 0), normalized: distancePenalty(evidence.business_distance) },
-    fragmentation: { raw: largestContiguousU, normalized: clampPenalty(100 - largestContiguousU * 10) },
+    fragmentation: { raw: largestContiguousU, normalized: clampPenalty(largestContiguousU * 10) },
     link: { raw: Number(evidence.link_distance ?? 0), normalized: distancePenalty(evidence.link_distance) },
     capacity: { raw: capacityRatio, normalized: clampPenalty(capacityRatio * 100) },
     growth: { raw: largestContiguousU, normalized: clampPenalty(100 - largestContiguousU * 10) },
