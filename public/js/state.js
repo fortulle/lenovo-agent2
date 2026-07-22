@@ -43,6 +43,26 @@ export function setRoute(name, id = null) {
   assign({ route: { name, id }, error: null, selectedDeviceTopology: null });
 }
 
+export function getAssistantUiContext() {
+  return {
+    route: state.route.name,
+    entity_id: state.route.id ?? null,
+    filters: {},
+  };
+}
+
+export function adoptAssistantPlan(plan) {
+  const remediation = plan.kind === "alarm_remediation";
+  assign({
+    currentPlan: plan,
+    lastExecution: null,
+    route: remediation
+      ? { name: "alarms", id: plan.request?.alarm_id ?? null }
+      : { name: "agent" },
+  });
+  return plan;
+}
+
 export async function refreshRoom() {
   assign({ loading: true, error: null });
   try {
