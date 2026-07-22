@@ -11,6 +11,7 @@ const state = {
   alarms: [],
   topologyPower: null,
   config: null,
+  placementSettings: null,
   selectedRack: null,
   selectedDeviceTopology: null,
   currentPlan: null,
@@ -66,21 +67,35 @@ export function adoptAssistantPlan(plan) {
 export async function refreshRoom() {
   assign({ loading: true, error: null });
   try {
-    const [room, racks, alarms, topologyPower, config] = await Promise.all([
+    const [room, racks, alarms, topologyPower, config, placementSettings] = await Promise.all([
       get("/api/room"),
       get("/api/racks"),
       get("/api/alarms"),
       get("/api/topology/power"),
       get("/api/config/status"),
+      get("/api/settings/placement-strategy"),
     ]);
     const selectedAlarm = state.selectedAlarm
       ? alarms.items.find((alarm) => alarm.id === state.selectedAlarm.id) ?? state.selectedAlarm
       : null;
-    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, config, selectedAlarm, loading: false });
+    assign({ room, racks: racks.items, alarms: alarms.items, topologyPower, config, placementSettings, selectedAlarm, loading: false });
   } catch (error) {
     assign({ loading: false, error });
     throw error;
   }
+}
+
+export async function loadPlacementSettings() {
+  const placementSettings = await get("/api/settings/placement-strategy");
+  assign({ placementSettings });
+  return placementSettings;
+}
+
+export async function updatePlacementDefault(strategyId) {
+  const placementSettings = await post("/api/settings/placement-strategy", { strategy_id: strategyId });
+  assign({ placementSettings });
+  await loadAudit();
+  return placementSettings;
 }
 
 export async function loadRack(id) {
@@ -202,6 +217,7 @@ export async function logout() {
     room: null,
     racks: [],
     alarms: [],
+    placementSettings: null,
     selectedRack: null,
     currentPlan: null,
     selectedAlarm: null,

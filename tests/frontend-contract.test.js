@@ -66,7 +66,7 @@ test("visual system defines the single-line-diagram palette and responsive focus
 });
 
 test("interactive views expose every closed-loop action", () => {
-  const viewFiles = ["agent-console", "topology", "alarms", "audit"];
+  const viewFiles = ["agent-console", "placement-plan", "topology", "alarms", "audit"];
   for (const name of viewFiles) assert.equal(existsSync(`public/js/views/${name}.js`), true, `${name}.js should exist`);
   const files = viewFiles.map((name) => read(`public/js/views/${name}.js`)).join("\n");
   for (const action of [
@@ -88,6 +88,19 @@ test("state and application register planning, topology, alarms, and audit views
   assert.match(state, /export async function createPlan/);
   assert.match(state, /export async function confirmPlan/);
   assert.match(state, /export async function resetDemoState/);
+});
+
+test("placement planning compares strategies, Agent scores, and migration impact", () => {
+  assert.equal(existsSync("public/js/views/placement-plan.js"), true);
+  const state = read("public/js/state.js");
+  const consoleView = read("public/js/views/agent-console.js");
+  const planView = read("public/js/views/placement-plan.js");
+  assert.match(consoleView, /name:\s*["']strategy_id["']/);
+  assert.match(state, /updatePlacementDefault/);
+  for (const field of ["baseline_score", "agent_score", "score_breakdown", "maintenance_window", "rollback_actions", "snapshot_version"]) {
+    assert.match(planView, new RegExp(field));
+  }
+  assert.doesNotMatch(planView, /\.innerHTML/);
 });
 
 test("floating assistant is safely mounted with responsive control-room styling", () => {
