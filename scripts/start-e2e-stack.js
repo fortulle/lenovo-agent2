@@ -17,6 +17,18 @@ export function sanitizeEnvironment(input) {
   return output;
 }
 
+export function withEnvironmentOverrides(input, overrides) {
+  const output = sanitizeEnvironment(input);
+  for (const [key, value] of Object.entries(overrides)) {
+    const normalized = key.toUpperCase();
+    for (const existing of Object.keys(output)) {
+      if (existing.toUpperCase() === normalized) delete output[existing];
+    }
+    output[key] = value;
+  }
+  return output;
+}
+
 function launch(script, name, env, outputDirectory) {
   const stdout = openSync(join(outputDirectory, `${name}.log`), "a");
   const stderr = openSync(join(outputDirectory, `${name}-error.log`), "a");
@@ -36,8 +48,7 @@ function launch(script, name, env, outputDirectory) {
 export function startE2EStack() {
   const outputDirectory = join(root, "output", "playwright");
   mkdirSync(outputDirectory, { recursive: true });
-  const env = {
-    ...sanitizeEnvironment(process.env),
+  const env = withEnvironmentOverrides(process.env, {
     HOST: "127.0.0.1",
     PORT: "3100",
     APP_ADMIN_PASSWORD: "demo-admin-pass",
@@ -49,7 +60,7 @@ export function startE2EStack() {
     AGENT_MODEL: "e2e-agent-model",
     AGENT_TIMEOUT_MS: "2000",
     MOCK_AGENT_API_KEY: "e2e-only-agent-key",
-  };
+  });
   return {
     mock_agent_pid: launch("scripts/mock-agent-server.js", "mock-agent", env, outputDirectory),
     app_pid: launch("server.js", "app-e2e", env, outputDirectory),

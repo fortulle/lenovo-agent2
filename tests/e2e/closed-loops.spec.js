@@ -4,8 +4,17 @@ async function login(page, username = "admin", password = "demo-admin-pass") {
   await page.goto("/");
   await page.getByLabel("用户名").fill(username);
   await page.getByLabel("密码").fill(password);
-  await page.getByRole("button", { name: "登录控制台" }).click();
-  await expect(page.getByRole("heading", { name: "机房总览" })).toBeVisible();
+  const [loginResponse] = await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith("/api/auth/login")),
+    page.getByRole("button", { name: "登录控制台" }).click(),
+  ]);
+  expect(loginResponse.status()).toBe(200);
+  await expect.poll(async () => {
+    const response = await page.request.get("/api/auth/session");
+    return response.json();
+  }).toMatchObject({ authenticated: true, actor: username });
+  await expect(page.locator("#login-panel")).toHaveClass(/is-hidden/);
+  await expect(page.locator(".rack-card")).toHaveCount(22);
 }
 
 async function resetDemo(page) {
@@ -24,7 +33,8 @@ test("overview drills into a 42U rack and full server detail", async ({ page }) 
   await page.getByRole("button", { name: "查看 CAB-09 机柜详情" }).click();
   await expect(page.getByRole("heading", { name: /CAB-09 · 服务器机柜 09/ })).toBeVisible();
   await expect(page.locator(".rack-layer")).toHaveCount(4);
-  await expect(page.getByText("预留 2U / 本层一次")).toHaveCount(4);
+  await expect(page.locator(".u-reserve")).toHaveCount(4);
+  await expect(page.locator(".u-reserve").first()).toContainText(/预留 U\d+–U\d+ \/ 本层一次/);
   await page.getByRole("button", { name: "查看服务器 gpu-demo-01" }).click();
   await expect(page.getByText("CAB-09-PDU / P01")).toBeVisible();
   await expect(page.getByText("ASW-05 / GE0/0/01")).toBeVisible();
@@ -34,12 +44,19 @@ test("placement closes through one final confirmation and inventory verification
   await login(page);
   await resetDemo(page);
   await page.getByRole("button", { name: /上架 Agent/ }).click();
+  await page.getByLabel("本次部署策略").selectOption("load_balanced");
   await page.getByLabel("设备编号").fill("SRV-E2E-PLACEMENT");
   await page.getByLabel("优选机柜").selectOption("CAB-03");
   await page.getByRole("button", { name: "生成上架方案" }).click();
-  await expect(page.getByText("方案已完成硬约束复核")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /负载均衡方案已完成硬约束复核/ })).toBeVisible();
+  await expect(page.getByLabel("本次部署策略")).toHaveValue("load_balanced");
+  await expect(page.locator(".decision-comparison")).toContainText("规则基线");
+  await expect(page.locator(".agent-intervention")).toContainText("Agent 状态");
+  await expect(page.locator(".candidate-card").first()).toContainText(/U\d+–U\d+/);
+  await page.screenshot({ path: "output/playwright/placement-strategy.png", fullPage: true });
   await page.getByRole("button", { name: "进入最终确认" }).click();
-  await expect(page.getByRole("dialog")).toContainText("只有这一次最终确认");
+  await expect(page.getByRole("dialog")).toContainText("这是唯一一次确认");
+  await expect(page.getByRole("dialog")).toContainText("快照 v");
   await page.getByRole("button", { name: "确认并模拟执行" }).click();
   await expect(page.getByText("执行并验证成功")).toBeVisible();
   await page.getByRole("button", { name: /机房总览/ }).click();

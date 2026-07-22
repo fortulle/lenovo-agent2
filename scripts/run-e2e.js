@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
+import { withEnvironmentOverrides } from "./start-e2e-stack.js";
 
 const baseURL = "http://127.0.0.1:3100";
 const mockAgentURL = "http://127.0.0.1:3200";
-const testEnv = {
-  ...process.env,
+const testEnv = withEnvironmentOverrides(process.env, {
   HOST: "127.0.0.1",
   PORT: "3100",
   APP_ADMIN_PASSWORD: "demo-admin-pass",
@@ -16,7 +16,7 @@ const testEnv = {
   AGENT_MODEL: "e2e-agent-model",
   AGENT_TIMEOUT_MS: "2000",
   MOCK_AGENT_API_KEY: "e2e-only-agent-key",
-};
+});
 
 function waitForExit(child) {
   if (child.exitCode !== null) return Promise.resolve(child.exitCode ?? 1);

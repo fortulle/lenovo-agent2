@@ -226,11 +226,14 @@ export async function logout() {
 }
 
 export async function bootstrap() {
+  const initialSession = state.session;
   try {
     const session = await get("/api/auth/session");
+    if (state.session !== initialSession) return;
     assign({ session, loading: false });
     if (session.authenticated) await refreshRoom();
   } catch (error) {
+    if (state.session !== initialSession) return;
     assign({ loading: false, error });
   }
 }

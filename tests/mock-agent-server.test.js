@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createMockCompletion } from "../scripts/mock-agent-server.js";
-import { sanitizeEnvironment } from "../scripts/start-e2e-stack.js";
+import { sanitizeEnvironment, withEnvironmentOverrides } from "../scripts/start-e2e-stack.js";
 import { parseEnv } from "../scripts/start-acceptance-stack.js";
 
 function completion(messages) {
@@ -83,6 +83,17 @@ test("manual E2E launcher removes case-insensitive environment duplicates", () =
   assert.equal(clean.PATH, "primary");
   assert.equal(clean.Path, undefined);
   assert.equal(clean.TEMP, "tmp");
+});
+
+test("E2E environment overrides case-insensitive inherited values", () => {
+  const clean = withEnvironmentOverrides(
+    { app_admin_password: "stale", PATH: "primary", Path: "duplicate" },
+    { APP_ADMIN_PASSWORD: "e2e", PORT: "3100" },
+  );
+  assert.equal(clean.APP_ADMIN_PASSWORD, "e2e");
+  assert.equal(clean.app_admin_password, undefined);
+  assert.equal(clean.PATH, "primary");
+  assert.equal(clean.Path, undefined);
 });
 
 test("acceptance launcher reads local Agent config without logging values", () => {

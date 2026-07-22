@@ -4,6 +4,7 @@ node_modules/
 playwright-report/
 test-results/
 output/
+.playwright-cli/
 .env
 .env.*
 !.env.example

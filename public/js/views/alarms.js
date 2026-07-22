@@ -6,7 +6,7 @@ import {
   selectAlarm,
   triggerDemoAlarm,
 } from "../state.js";
-import { openPlanConfirmation } from "./agent-console.js";
+import { openPlanConfirmation } from "./placement-plan.js";
 
 const scenarios = [
   ["power_high", "模拟功率过高", "在 CAB-01 加入 8.2kW 演示负载"],

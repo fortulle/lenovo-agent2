@@ -2,7 +2,7 @@ import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { sanitizeEnvironment } from "./start-e2e-stack.js";
+import { withEnvironmentOverrides } from "./start-e2e-stack.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -37,8 +37,7 @@ export function startAcceptanceStack() {
   const stderr = openSync(join(outputDirectory, "app-acceptance-error.log"), "a");
   const child = spawn(process.execPath, ["server.js"], {
     cwd: root,
-    env: {
-      ...sanitizeEnvironment(process.env),
+    env: withEnvironmentOverrides(process.env, {
       HOST: "127.0.0.1",
       PORT: "3100",
       APP_ADMIN_PASSWORD: "demo-admin-pass",
@@ -49,7 +48,7 @@ export function startAcceptanceStack() {
       AGENT_API_KEY: local.AGENT_API_KEY,
       AGENT_MODEL: local.AGENT_MODEL,
       AGENT_TIMEOUT_MS: local.AGENT_TIMEOUT_MS || "8000",
-    },
+    }),
     detached: true,
     windowsHide: true,
     stdio: ["ignore", stdout, stderr],

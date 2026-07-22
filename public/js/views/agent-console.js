@@ -15,9 +15,9 @@ const strategies = [
   { id: "load_balanced", name: "负载均衡", detail: "优先平衡机柜容量与上游电源负载" },
 ];
 
-function strategySelect(state) {
-  const selected = state.placementSettings?.default_strategy_id ?? "balanced_optimal";
-  return h("select", { name: "strategy_id", "aria-label": "部署策略" }, strategies.map((strategy) => h("option", {
+function strategySelect(state, label = "部署策略") {
+  const selected = state.currentPlan?.strategy_id ?? state.placementSettings?.default_strategy_id ?? "balanced_optimal";
+  return h("select", { name: "strategy_id", "aria-label": label }, strategies.map((strategy) => h("option", {
     value: strategy.id,
     text: `${strategy.name} · ${strategy.detail}`,
     selected: strategy.id === selected,
@@ -54,7 +54,7 @@ function strategyControls(state, select) {
 }
 
 function structuredForm(state) {
-  const select = strategySelect(state);
+  const select = strategySelect(state, "本次部署策略");
   const form = h("form", { className: "agent-form" }, [
     strategyControls(state, select),
     h("div", { className: "form-grid" }, [
@@ -110,7 +110,7 @@ function structuredForm(state) {
 }
 
 function naturalLanguageForm(state) {
-  const select = strategySelect(state);
+  const select = strategySelect(state, "Agent 解析策略");
   const form = h("form", { className: "natural-form" }, [
     h("div", { className: "strategy-controls compact" }, [h("label", { className: "form-field strategy-option" }, ["Agent 解析策略", select])]),
     h("label", { className: "form-field" }, ["用自然语言描述任务", h("textarea", { name: "text", rows: 3, required: true, placeholder: "例如：将一台 10U、3500W、120kg、4 网口的 GPU 服务器上架，优先 CAB-10。" })]),
