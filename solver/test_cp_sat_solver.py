@@ -1,4 +1,6 @@
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from solver.cp_sat_solver import solve_problem
 
@@ -103,6 +105,37 @@ class CpSatSolverTests(unittest.TestCase):
         first = solve_problem(problem())
         second = solve_problem(problem())
         self.assertEqual(first["candidates"], second["candidates"])
+
+    def test_duplicate_slot_coordinates_do_not_create_duplicate_candidates(self):
+        payload = problem()
+        payload["slots"].append({
+            **payload["slots"][0],
+            "id": "CAB-01:L01:1:DUPLICATE",
+        })
+
+        result = solve_problem(payload)
+
+        signatures = {
+            tuple((item["device_index"], item["rack_id"], item["layer_id"], item["start_u"])
+                  for item in candidate["placements"])
+            for candidate in result["candidates"]
+        }
+        self.assertEqual(len(result["candidates"]), len(signatures))
+
+    @patch("solver.cp_sat_solver.cp_model.CpSolver")
+    @patch("solver.cp_sat_solver.time.monotonic", side_effect=[100.0, 100.045, 100.05])
+    def test_passes_remaining_sub_ten_ms_budget_to_solver(self, monotonic, solver_class):
+        solver = solver_class.return_value
+        solver.parameters = SimpleNamespace()
+        solver.solve.return_value = 0
+        payload = problem()
+        payload["time_limit_ms"] = 50
+
+        result = solve_problem(payload)
+
+        solver_class.assert_called_once()
+        self.assertAlmostEqual(solver.parameters.max_time_in_seconds, 0.005)
+        self.assertEqual(result["status"], "unknown")
 
 
 if __name__ == "__main__":

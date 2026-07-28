@@ -21,12 +21,19 @@ def _validated(payload):
     rack_ids = {rack["id"] for rack in racks}
     if any(slot["rack_id"] not in rack_ids for slot in slots):
         raise ValueError("slot references an unknown rack")
+    unique_slots = []
+    physical_coordinates = set()
+    for slot in slots:
+        coordinate = (slot["rack_id"], slot["layer_id"], int(slot["start_u"]))
+        if coordinate not in physical_coordinates:
+            physical_coordinates.add(coordinate)
+            unique_slots.append(slot)
     return {
         **payload,
         "max_candidates": min(MAX_CANDIDATES, max(1, int(payload.get("max_candidates", MAX_CANDIDATES)))),
         "time_limit_ms": min(MAX_TIME_MS, max(50, int(payload.get("time_limit_ms", MAX_TIME_MS)))),
         "racks": racks,
-        "slots": slots,
+        "slots": unique_slots,
     }
 
 
@@ -154,7 +161,7 @@ def solve_problem(raw_payload):
         if remaining <= 0:
             break
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = max(0.01, remaining)
+        solver.parameters.max_time_in_seconds = remaining
         solver.parameters.num_search_workers = 1
         solver.parameters.random_seed = SEED
         status = solver.solve(model)
