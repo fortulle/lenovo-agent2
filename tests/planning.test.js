@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDemoState } from "../src/demo-state.js";
+import { evaluateActions } from "../src/domain/constraint-engine.js";
 import { createPlanningEngine } from "../src/planning/planning-engine.js";
 
 function request(overrides = {}) {
@@ -250,4 +251,99 @@ test("planner records Beam fallback when CP-SAT is unavailable", () => {
   assert.ok(result.candidates.length > 0);
   assert.equal(result.solver.engine, "beam_search");
   assert.equal(result.solver.fallback_reason, "CP_SAT_TIMEOUT");
+});
+
+test("planner rejects unsafe device counts before invoking CP-SAT", () => {
+  for (const count of [0, 1.5, 101]) {
+    let solveCalls = 0;
+    const planner = createPlanningEngine({
+      cpSatAdapter: {
+        solve() {
+          solveCalls += 1;
+          throw new Error("CP-SAT must not receive an invalid count");
+        },
+      },
+    });
+
+    assert.throws(
+      () => planner.recommend(createDemoState(), request({ count })),
+      (error) => error.code === "PLACEMENT_COUNT_INVALID",
+    );
+    assert.equal(solveCalls, 0);
+  }
+});
+
+test("consolidated scoring falls back to direct Beam when CP-SAT packs the batch across the warning line", () => {
+  const state = createDemoState();
+  state.racks = state.racks
+    .filter((rack) => ["CAB-01", "CAB-02"].includes(rack.id))
+    .map((rack) => ({ ...rack, design_power_w: 1_000 }));
+  state.devices = state.racks.map((rack, index) => ({
+    id: `CURRENT-${index + 1}`,
+    rack_id: rack.id,
+    layer_id: "L02",
+    start_u: 13,
+    u_size: 2,
+    rated_power_w: 600,
+    real_power_w: null,
+    weight_kg: 10,
+    network_ports: 1,
+    status: "running",
+    data_source: "demo",
+  }));
+  const batch = request({
+    id: "CONSOLIDATED-BATCH",
+    count: 2,
+    u_size: 2,
+    rated_power_w: 100,
+    weight_kg: 5,
+    network_ports: 1,
+  });
+  const cpActions = [1, 3].map((startU, index) => ({
+    type: "place_device",
+    rack_id: "CAB-01",
+    layer_id: "L01",
+    start_u: startU,
+    device: {
+      ...structuredClone(batch),
+      id: `${batch.id}-${index + 1}`,
+      count: undefined,
+      preferred_rack_ids: undefined,
+      start_u: startU,
+      status: "pending",
+      data_source: "demo",
+    },
+  }));
+  const cpSatAdapter = {
+    solve: () => ({
+      outcome: "success",
+      candidates: [{
+        id: "CP-CROSSES-WARNING-LINE",
+        rack_id: "CAB-01",
+        layer_id: "L01",
+        actions: cpActions,
+        validation: evaluateActions(state, cpActions),
+        cp_sat_objective: 1,
+      }],
+      solver: {
+        engine: "cp_sat",
+        status: "optimal",
+        duration_ms: 7,
+        candidate_count: 1,
+        fallback_reason: null,
+      },
+    }),
+  };
+
+  const result = createPlanningEngine({ cpSatAdapter })
+    .recommend(state, batch, { strategyId: "consolidated" });
+
+  assert.ok(result.candidates.length > 0);
+  assert.ok(result.candidates.every((candidate) =>
+    new Set(candidate.actions
+      .filter((action) => action.type === "place_device")
+      .map((action) => action.rack_id)).size === 2));
+  assert.equal(result.solver.engine, "beam_search");
+  assert.equal(result.solver.status, "fallback");
+  assert.equal(result.solver.fallback_reason, "CP_SAT_VALIDATION_REJECTED");
 });

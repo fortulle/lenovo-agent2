@@ -177,14 +177,29 @@ function solverEvidence(solver) {
     : solver.fallback_reason
       ? "warning"
       : "neutral";
+  const validationRejectedCount = Math.max(0, Number(solver.validation_rejected_count) || 0);
+  const validationRejectionCodes = (solver.validation_rejection_summary ?? [])
+    .map((item) => item?.code)
+    .filter(Boolean)
+    .slice(0, 4);
+  const notes = [];
+  if (solver.fallback_reason) {
+    notes.push(h("p", { text: `求解器已安全回退：${solver.fallback_reason}` }));
+  }
+  if (validationRejectedCount > 0) {
+    notes.push(h("p", {
+      text: `已自动移除 ${validationRejectedCount} 个未通过确定性规则复核的求解器候选${validationRejectionCodes.length ? `：${validationRejectionCodes.join("、")}` : ""}。`,
+    }));
+  }
+  if (notes.length === 0) {
+    notes.push(h("p", { text: "所有候选均已通过确定性风险规则复核。" }));
+  }
   return h("section", { className: "solver-evidence" }, [
     h("div", { className: "candidate-ranks" }, [
       statusBadge(`${engine} · ${solver.status}`, tone),
       h("span", { text: `${Number(solver.duration_ms) || 0}ms · ${Number(solver.candidate_count) || 0} 个候选` }),
     ]),
-    solver.fallback_reason
-      ? h("p", { text: `求解器已安全回退：${solver.fallback_reason}` })
-      : h("p", { text: "所有候选均已通过确定性风险规则复核。" }),
+    ...notes,
   ]);
 }
 

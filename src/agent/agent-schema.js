@@ -1,4 +1,5 @@
 import { validateWeightMultipliers } from "../planning/strategy-profiles.js";
+import { MAX_PLACEMENT_DEVICE_COUNT } from "../planning/placement-limits.js";
 
 function invalid(message, details = {}) {
   return Object.assign(new Error(message), { code: "AGENT_RESPONSE_INVALID", ...details });
@@ -33,7 +34,7 @@ export function validateDeviceRequest(value) {
   const id = typeof input.id === "string" && input.id.trim() ? input.id.trim() : "SRV-AGENT";
   return {
     id,
-    count: positiveNumber(input.count ?? 1, "count", { integer: true, max: 100 }),
+    count: positiveNumber(input.count ?? 1, "count", { integer: true, max: MAX_PLACEMENT_DEVICE_COUNT }),
     u_size: positiveNumber(input.u_size, "u_size", { integer: true, max: 10 }),
     rated_power_w: positiveNumber(input.rated_power_w, "rated_power_w"),
     real_power_w: null,

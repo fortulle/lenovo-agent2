@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from solver.cp_sat_solver import solve_problem
+from solver.cp_sat_solver import _consolidated_rack_limit, _validated, solve_problem
 
 
 def problem(**request_overrides):
@@ -26,6 +26,12 @@ def problem(**request_overrides):
             "remaining_power_w": 1000,
             "remaining_weight_kg": 100,
             "remaining_ports": 10,
+            "current_weight_kg": 0,
+            "max_weight_kg": 100,
+            "current_ports": 0,
+            "port_limit": 10,
+            "current_u": 0,
+            "usable_u": 100,
             "activated": True,
         },
         {
@@ -37,6 +43,12 @@ def problem(**request_overrides):
             "remaining_power_w": 1000,
             "remaining_weight_kg": 100,
             "remaining_ports": 10,
+            "current_weight_kg": 0,
+            "max_weight_kg": 100,
+            "current_ports": 0,
+            "port_limit": 10,
+            "current_u": 0,
+            "usable_u": 100,
             "activated": False,
         },
     ]
@@ -136,6 +148,118 @@ class CpSatSolverTests(unittest.TestCase):
         solver_class.assert_called_once()
         self.assertAlmostEqual(solver.parameters.max_time_in_seconds, 0.005)
         self.assertEqual(result["status"], "unknown")
+
+    def test_rejects_invalid_counts_before_model_construction(self):
+        for count in (0, 1.5, 101):
+            with self.subTest(count=count):
+                payload = problem(count=count)
+                with self.assertRaisesRegex(ValueError, "request.count"):
+                    _validated(payload)
+
+    def test_rejects_more_than_twenty_thousand_assignment_variables(self):
+        payload = problem(count=100)
+        payload["slots"] = [{
+            **payload["slots"][0],
+            "id": f"CAB-01:L01:{start}",
+            "start_u": start,
+            "end_u": start,
+        } for start in range(1, 202)]
+
+        with self.assertRaisesRegex(ValueError, "CP_SAT_MODEL_TOO_LARGE"):
+            _validated(payload)
+        result = solve_problem(payload)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["error_code"], "CP_SAT_MODEL_TOO_LARGE")
+        self.assertEqual(result["candidates"], [])
+
+    def test_consolidated_batch_stays_strictly_below_the_eighty_percent_line(self):
+        payload = problem(count=2)
+        payload["strategy_id"] = "consolidated"
+        payload["max_candidates"] = 1
+        for rack in payload["racks"]:
+            rack["current_power_w"] = 600
+            rack["remaining_power_w"] = 400
+
+        result = solve_problem(payload)
+
+        self.assertIn(result["status"], {"optimal", "feasible"})
+        placements = result["candidates"][0]["placements"]
+        self.assertEqual({item["rack_id"] for item in placements}, {"CAB-01", "CAB-02"})
+
+    def test_consolidated_limit_covers_power_weight_ports_and_u(self):
+        request = problem(count=2)["request"]
+        rack = problem()["racks"][0]
+        dimensions = (
+            ("current_power_w", "rated_power_w", "design_power_w"),
+            ("current_weight_kg", "weight_kg", "max_weight_kg"),
+            ("current_ports", "network_ports", "port_limit"),
+            ("current_u", "u_size", "usable_u"),
+        )
+
+        for current, increment, capacity in dimensions:
+            with self.subTest(dimension=current):
+                candidate_rack = {**rack}
+                candidate_request = {**request}
+                for other_current, other_increment, other_capacity in dimensions:
+                    candidate_rack[other_current] = 0
+                    candidate_rack[other_capacity] = 1_000
+                    candidate_request[other_increment] = 1
+                candidate_rack[current] = 60
+                candidate_rack[capacity] = 100
+                candidate_request[increment] = 10
+
+                self.assertEqual(
+                    _consolidated_rack_limit(candidate_rack, candidate_request, 2),
+                    1,
+                )
+
+    def test_consolidated_objective_keeps_rack_count_ahead_of_large_batch_soft_cost(self):
+        count = 11
+        payload = problem(count=count)
+        payload["strategy_id"] = "consolidated"
+        payload["max_candidates"] = 1
+        payload["racks"] = []
+        payload["slots"] = []
+        for rack_id, slot_count, soft_cost in (
+            ("CAB-A", 11, 10_000),
+            ("CAB-B", 6, 0),
+            ("CAB-C", 5, 0),
+        ):
+            payload["racks"].append({
+                "id": rack_id,
+                "source_id": f"SRC-{rack_id}",
+                "network_switch_id": f"SW-{rack_id}",
+                "design_power_w": 100_000,
+                "current_power_w": 0,
+                "remaining_power_w": 100_000,
+                "current_weight_kg": 0,
+                "max_weight_kg": 10_000,
+                "remaining_weight_kg": 10_000,
+                "current_ports": 0,
+                "port_limit": 10_000,
+                "remaining_ports": 10_000,
+                "current_u": 0,
+                "usable_u": 1_000,
+                "activated": True,
+            })
+            payload["slots"].extend({
+                "id": f"{rack_id}:L01:{start}",
+                "rack_id": rack_id,
+                "layer_id": "L01",
+                "start_u": start,
+                "end_u": start,
+                "source_id": f"SRC-{rack_id}",
+                "network_switch_id": f"SW-{rack_id}",
+                "soft_cost": soft_cost,
+            } for start in range(1, slot_count + 1))
+
+        result = solve_problem(payload)
+
+        self.assertIn(result["status"], {"optimal", "feasible"})
+        self.assertEqual(
+            {item["rack_id"] for item in result["candidates"][0]["placements"]},
+            {"CAB-A"},
+        )
 
 
 if __name__ == "__main__":

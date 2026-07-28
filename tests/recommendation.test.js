@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { createDemoState } from "../src/demo-state.js";
 import { recommendPlacement } from "../src/placement-recommender.js";
 
@@ -57,4 +58,31 @@ test("legacy recommender rejects devices larger than 10U", () => {
 
   assert.equal(result.items.length, 0);
   assert.ok(result.rejected_count > 0);
+});
+
+test("viewer-accessible legacy recommendations stay on read-only Beam routing", () => {
+  const previous = Object.fromEntries(["CP_SAT_ENABLED", "CP_SAT_PYTHON", "NODE_OPTIONS"]
+    .map((name) => [name, process.env[name]]));
+  process.env.CP_SAT_ENABLED = "true";
+  process.env.CP_SAT_PYTHON = process.execPath;
+  process.env.NODE_OPTIONS = `--require=${resolve("tests/fixtures/cp-sat-preload.cjs")}`;
+
+  try {
+    const result = recommendPlacement(createDemoState(), {
+      id: "LEGACY-BEAM-ONLY",
+      u_size: 2,
+      power_w: 500,
+      weight_kg: 10,
+      network_ports: 1,
+      count: 1,
+    });
+
+    assert.ok(result.items.length > 0);
+    assert.match(result.items[0].id, /^DIRECT-/);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });

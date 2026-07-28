@@ -197,6 +197,10 @@ test("placement plan persists planner-owned solver provenance in plan and audit"
           duration_ms: 17,
           candidate_count: 2,
           fallback_reason: null,
+          validation_rejected_count: 1,
+          validation_rejection_summary: [{ code: "DEVICE_U_OVERLAP", count: 1 }],
+          payload: { unsafe: "must not persist" },
+          stack: "must not persist",
         },
       };
     },
@@ -215,6 +219,12 @@ test("placement plan persists planner-owned solver provenance in plan and audit"
 
   assert.equal(plan.solver.engine, "cp_sat");
   assert.equal(plan.solver.candidate_count, 2);
+  assert.equal(plan.solver.validation_rejected_count, 1);
+  assert.deepEqual(plan.solver.validation_rejection_summary, [
+    { code: "DEVICE_U_OVERLAP", count: 1 },
+  ]);
+  assert.equal(Object.hasOwn(plan.solver, "payload"), false);
+  assert.equal(Object.hasOwn(plan.solver, "stack"), false);
   const audit = repository.read().audit.find((entry) =>
     entry.entity_id === plan.id && entry.action === "plan_created");
   assert.equal(audit.details.solver_engine, "cp_sat");
@@ -222,4 +232,8 @@ test("placement plan persists planner-owned solver provenance in plan and audit"
   assert.equal(audit.details.solver_duration_ms, 17);
   assert.equal(audit.details.solver_candidate_count, 2);
   assert.equal(audit.details.solver_fallback_reason, null);
+  assert.equal(audit.details.solver_validation_rejected_count, 1);
+  assert.deepEqual(audit.details.solver_validation_rejection_summary, [
+    { code: "DEVICE_U_OVERLAP", count: 1 },
+  ]);
 });

@@ -78,3 +78,24 @@ test("slot builder restricts 10U devices to L01 and blocks existing replica doma
   assert.equal(problem.max_candidates, 4);
   assert.equal(problem.time_limit_ms, 2_000);
 });
+
+test("slot builder carries every final consolidated capacity dimension into the model", () => {
+  const state = createDemoState();
+  const snapshotRack = state.racks.find((rack) => rack.id === "CAB-01");
+  state.racks = [snapshotRack];
+  state.devices = state.devices.filter((device) => device.rack_id === snapshotRack.id);
+
+  const problem = buildCpSatProblem(state, request({ count: 2 }), {
+    strategyId: "consolidated",
+  });
+  const rack = problem.racks[0];
+
+  assert.equal(rack.current_power_w, 2_400);
+  assert.equal(rack.design_power_w, 10_000);
+  assert.equal(rack.current_weight_kg, 16);
+  assert.equal(rack.max_weight_kg, 420);
+  assert.equal(rack.current_ports, 2);
+  assert.equal(rack.port_limit, 24);
+  assert.equal(rack.current_u, 2);
+  assert.equal(rack.usable_u, 34);
+});

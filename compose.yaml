@@ -15,6 +15,9 @@ services:
       AGENT_API_KEY: ${AGENT_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-}
       AGENT_TIMEOUT_MS: ${AGENT_TIMEOUT_MS:-8000}
+      CP_SAT_ENABLED: ${CP_SAT_ENABLED:-true}
+      CP_SAT_TIMEOUT_MS: ${CP_SAT_TIMEOUT_MS:-2500}
+      CP_SAT_PYTHON: /opt/venv/bin/python
     ports:
       - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3000}:3000"
     volumes:

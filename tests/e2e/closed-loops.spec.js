@@ -47,6 +47,13 @@ test("placement closes through one final confirmation and inventory verification
   await page.getByLabel("本次部署策略").selectOption("load_balanced");
   await page.getByLabel("设备编号").fill("SRV-E2E-PLACEMENT");
   await page.getByLabel("优选机柜").selectOption("CAB-03");
+  await page.route("**/api/plans", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.solver.validation_rejected_count = 1;
+    body.solver.validation_rejection_summary = [{ code: "DEVICE_U_OVERLAP", count: 1 }];
+    await route.fulfill({ response, json: body });
+  });
   await page.getByRole("button", { name: "生成上架方案" }).click();
   await expect(page.getByRole("heading", { name: /负载均衡方案已完成硬约束复核/ })).toBeVisible();
   await expect(page.getByLabel("本次部署策略")).toHaveValue("load_balanced");
@@ -54,6 +61,7 @@ test("placement closes through one final confirmation and inventory verification
   await expect(page.locator(".agent-intervention")).toContainText("Agent 状态");
   await expect(page.locator(".candidate-card").first()).toContainText(/U\d+–U\d+/);
   await expect(page.locator(".solver-evidence")).toContainText("Beam Search");
+  await expect(page.locator(".solver-evidence")).toContainText("已自动移除 1 个");
   await page.screenshot({ path: "output/playwright/placement-strategy.png", fullPage: true });
   await page.getByRole("button", { name: "进入最终确认" }).click();
   await expect(page.getByRole("dialog")).toContainText("这是唯一一次确认");

@@ -21,11 +21,12 @@ test("container allow-lists runtime files and excludes local secrets", () => {
   const dockerignore = readFileSync(".dockerignore", "utf8");
 
   assert.doesNotMatch(dockerfile, /^COPY\s+\.\s+\.$/m);
-  assert.match(dockerfile, /^COPY --chown=node:node server\.js \.\/$/m);
-  assert.match(dockerfile, /^COPY --chown=node:node src \.\/src$/m);
-  assert.match(dockerfile, /^COPY --chown=node:node public \.\/public$/m);
-  assert.match(dockerfile, /^COPY --chown=node:node data\/seed \.\/data\/seed$/m);
-  assert.match(dockerfile, /^COPY --chown=node:node solver\/cp_sat_solver\.py \.\/solver\/cp_sat_solver\.py$/m);
+  assert.match(dockerfile, /^COPY server\.js \.\/$/m);
+  assert.match(dockerfile, /^COPY src \.\/src$/m);
+  assert.match(dockerfile, /^COPY public \.\/public$/m);
+  assert.match(dockerfile, /^COPY data\/seed \.\/data\/seed$/m);
+  assert.match(dockerfile, /^COPY solver\/cp_sat_solver\.py \.\/solver\/cp_sat_solver\.py$/m);
+  assert.doesNotMatch(dockerfile, /COPY --chown=node:node/);
   for (const ignoredPath of [".env", ".env.*", "deploy/certs", "*.pem", "*.key", ".superpowers", ".playwright-cli", ".worktrees"]) {
     assert.match(dockerignore, new RegExp(`^${ignoredPath.replace(/[.*]/g, "\\$&")}$`, "m"));
   }
@@ -37,12 +38,26 @@ test("container stays non-root and includes the compose healthcheck client", () 
 
   assert.match(dockerfile, /apt-get install[^\n]*\bwget\b/);
   assert.match(compose, /test: \["CMD", "wget", "-qO-", "http:\/\/127\.0\.0\.1:3000\/health\/ready"\]/);
-  assert.match(dockerfile, /mkdir -p \/app\/data\/runtime && chown -R node:node \/app\/data\/runtime/);
+  assert.match(dockerfile, /mkdir -p \/app\/data\/runtime && chown node:node \/app\/data\/runtime/);
+  assert.match(dockerfile, /chmod -R a-w \/app/);
+  assert.match(dockerfile, /chmod u\+w \/app\/data\/runtime/);
+  assert.doesNotMatch(dockerfile, /chown -R node:node \/app/);
   assert.match(dockerfile, /^USER node$/m);
 });
 
 test("README keeps the CP-SAT interpreter inside the container", () => {
   const readme = readFileSync("README.md", "utf8");
 
-  assert.match(readme, /docker run --rm -p 3000:3000 --env-file \.env --env HOST=0\.0\.0\.0 --env CP_SAT_PYTHON=\/opt\/venv\/bin\/python datacenter-mgr:cp-sat/);
+  assert.match(readme, /docker run --rm -p 127\.0\.0\.1:3000:3000 --env-file \.env --env HOST=0\.0\.0\.0 --env CP_SAT_PYTHON=\/opt\/venv\/bin\/python datacenter-mgr:cp-sat/);
+  assert.match(readme, /远程访问必须使用[\s\S]*docker compose --profile https up -d/);
+  assert.doesNotMatch(readme, /局域网临时访问/);
+});
+
+test("Compose passes bounded CP-SAT settings but fixes the container interpreter", () => {
+  const compose = readFileSync("compose.yaml", "utf8");
+
+  assert.match(compose, /CP_SAT_ENABLED:\s*\$\{CP_SAT_ENABLED:-true\}/);
+  assert.match(compose, /CP_SAT_TIMEOUT_MS:\s*\$\{CP_SAT_TIMEOUT_MS:-2500\}/);
+  assert.match(compose, /CP_SAT_PYTHON:\s*\/opt\/venv\/bin\/python/);
+  assert.doesNotMatch(compose, /CP_SAT_PYTHON:\s*\$\{/);
 });

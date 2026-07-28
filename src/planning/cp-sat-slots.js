@@ -92,8 +92,14 @@ export function buildCpSatProblem(state, request, {
       design_power_w: Number(snapshot.design_power_w),
       current_power_w: Number(snapshot.rated_power_used_w),
       remaining_power_w: Number(snapshot.design_power_w) - Number(snapshot.rated_power_used_w),
+      current_weight_kg: Number(snapshot.used_weight_kg),
+      max_weight_kg: Number(snapshot.max_weight_kg),
       remaining_weight_kg: Number(snapshot.max_weight_kg) - Number(snapshot.used_weight_kg),
+      current_ports: Number(snapshot.used_ports),
+      port_limit: Number(snapshot.port_limit),
       remaining_ports: Number(snapshot.port_limit) - Number(snapshot.used_ports),
+      current_u: Number(snapshot.used_u),
+      usable_u: Number(snapshot.usable_u),
       activated: activeDevices(state, rack.id).length > 0,
     });
     if (request.replica_group && (blockedSources.has(rack.source_id) || blockedSwitches.has(rack.network_switch_id))) continue;

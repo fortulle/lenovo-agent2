@@ -138,8 +138,11 @@ test("placement planning compares strategies, Agent scores, and migration impact
     "solver.duration_ms",
     "solver.candidate_count",
     "solver.fallback_reason",
+    "solver.validation_rejected_count",
+    "solver.validation_rejection_summary",
   ]) assert.match(planView, new RegExp(field.replace(".", "\\.")));
   assert.match(planView, /CP-SAT|Beam Search/);
+  assert.match(planView, /自动移除/);
   assert.doesNotMatch(planView, /\.innerHTML/);
 });
 

@@ -5,10 +5,15 @@ import { getCpSatConfig } from "../config.js";
 import { evaluateActions } from "../domain/constraint-engine.js";
 import { buildCpSatProblem } from "./cp-sat-slots.js";
 import { placementDevice } from "./candidate-generator.js";
+import {
+  MAX_CP_SAT_ASSIGNMENT_VARIABLES,
+  normalizePlacementCount,
+} from "./placement-limits.js";
 
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const defaultScriptPath = join(root, "solver", "cp_sat_solver.py");
 const MAX_BUFFER = 2_000_000;
+const MAX_VALIDATION_REJECTION_CODES = 4;
 const STABLE_FAILURE_CODES = new Set([
   "CP_SAT_PYTHON_UNAVAILABLE",
   "CP_SAT_TIMEOUT",
@@ -19,23 +24,37 @@ const STABLE_FAILURE_CODES = new Set([
   "CP_SAT_CONTRACT_INVALID",
   "CP_SAT_UNKNOWN",
   "CP_SAT_VALIDATION_REJECTED",
+  "CP_SAT_MODEL_TOO_LARGE",
+  "CP_SAT_REQUEST_INVALID",
 ]);
 
-function metadata(status, durationMs = 0, candidateCount = 0, fallbackReason = null, engine = "cp_sat") {
-  return {
+function metadata(
+  status,
+  durationMs = 0,
+  candidateCount = 0,
+  fallbackReason = null,
+  engine = "cp_sat",
+  validationEvidence = null,
+) {
+  const result = {
     engine,
     status,
     duration_ms: Number(durationMs) || 0,
     candidate_count: candidateCount,
     fallback_reason: fallbackReason,
   };
+  if (validationEvidence?.validation_rejected_count > 0) {
+    result.validation_rejected_count = validationEvidence.validation_rejected_count;
+    result.validation_rejection_summary = validationEvidence.validation_rejection_summary;
+  }
+  return result;
 }
 
-function unavailable(code, durationMs = 0) {
+function unavailable(code, durationMs = 0, validationEvidence = null) {
   return {
     outcome: "unavailable",
     candidates: [],
-    solver: metadata("fallback", durationMs, 0, code, "beam_search"),
+    solver: metadata("fallback", durationMs, 0, code, "beam_search", validationEvidence),
   };
 }
 
@@ -49,6 +68,31 @@ function processFailure(result) {
 
 function stableFailureCode(code) {
   return STABLE_FAILURE_CODES.has(code) ? code : "CP_SAT_PROCESS_FAILED";
+}
+
+function stableValidationCode(value) {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)
+    ? value
+    : "HARD_CONSTRAINT_BLOCKED";
+}
+
+function validationEvidence(rejected) {
+  if (rejected.length === 0) return null;
+  const counts = new Map();
+  for (const candidate of rejected) {
+    const codes = new Set((candidate.validation?.blockers ?? [])
+      .slice(0, 16)
+      .map((blocker) => stableValidationCode(blocker?.code)));
+    if (codes.size === 0) codes.add("HARD_CONSTRAINT_BLOCKED");
+    for (const code of codes) counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  return {
+    validation_rejected_count: rejected.length,
+    validation_rejection_summary: [...counts]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .slice(0, MAX_VALIDATION_REJECTION_CODES)
+      .map(([code, count]) => ({ code, count })),
+  };
 }
 
 function parseOutput(result) {
@@ -132,11 +176,20 @@ export function createCpSatAdapter({
           solver: metadata("disabled", 0, 0, null, "beam_search"),
         };
       }
-      const problem = buildCpSatProblem(state, request, {
+      let count;
+      try {
+        count = normalizePlacementCount(request.count);
+      } catch {
+        return unavailable("CP_SAT_REQUEST_INVALID");
+      }
+      const problem = buildCpSatProblem(state, { ...request, count }, {
         strategyId,
         maxCandidates: 4,
         timeLimitMs: 2_000,
       });
+      if (count * problem.slots.length > MAX_CP_SAT_ASSIGNMENT_VARIABLES) {
+        return unavailable("CP_SAT_MODEL_TOO_LARGE");
+      }
       let payload;
       let processDurationMs = 0;
       try {
@@ -177,7 +230,9 @@ export function createCpSatAdapter({
           solver: metadata("infeasible", payload.duration_ms, 0),
         };
       }
-      if (payload.status === "unknown") return unavailable("CP_SAT_UNKNOWN", payload.duration_ms);
+      if (payload.status === "unknown") {
+        return unavailable(stableFailureCode(payload.error_code ?? "CP_SAT_UNKNOWN"), payload.duration_ms);
+      }
       try {
         const converted = payload.candidates.map((candidate, index) =>
           candidateFromOutput(state, request, problem, candidate, validator, index));
@@ -188,11 +243,15 @@ export function createCpSatAdapter({
           return unavailable("CP_SAT_CONTRACT_INVALID", payload.duration_ms);
         }
         const allowed = converted.filter((candidate) => candidate.validation.allowed);
-        if (allowed.length === 0) return unavailable("CP_SAT_VALIDATION_REJECTED", payload.duration_ms);
+        const rejected = converted.filter((candidate) => !candidate.validation.allowed);
+        const evidence = validationEvidence(rejected);
+        if (allowed.length === 0) {
+          return unavailable("CP_SAT_VALIDATION_REJECTED", payload.duration_ms, evidence);
+        }
         return {
           outcome: "success",
           candidates: allowed,
-          solver: metadata(payload.status, payload.duration_ms, allowed.length),
+          solver: metadata(payload.status, payload.duration_ms, allowed.length, null, "cp_sat", evidence),
         };
       } catch (error) {
         return unavailable(stableFailureCode(error.code), payload.duration_ms);

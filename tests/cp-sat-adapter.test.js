@@ -198,3 +198,85 @@ test("adapter measures an immediate process failure instead of reporting the tim
   assert.equal(result.solver.fallback_reason, "CP_SAT_TIMEOUT");
   assert.notEqual(result.solver.duration_ms, 2_500);
 });
+
+test("adapter rejects an oversized assignment model before starting Python", () => {
+  const state = createDemoState();
+  const template = state.racks.find((rack) => rack.id === "CAB-01");
+  state.racks = Array.from({ length: 590 }, (_, index) => ({
+    ...structuredClone(template),
+    id: `MODEL-RACK-${String(index + 1).padStart(3, "0")}`,
+    name: `Model rack ${index + 1}`,
+    source_id: `MODEL-SOURCE-${index + 1}`,
+    network_switch_id: `MODEL-SWITCH-${index + 1}`,
+  }));
+  state.devices = [];
+  let processCalls = 0;
+  const adapter = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    validator: evaluateActions,
+    runProcess: () => {
+      processCalls += 1;
+      throw new Error("Python must not start for an oversized model");
+    },
+  });
+
+  const result = adapter.solve(state, request({ u_size: 1 }), { strategyId: "balanced_optimal" });
+
+  assert.equal(result.outcome, "unavailable");
+  assert.equal(result.solver.engine, "beam_search");
+  assert.equal(result.solver.status, "fallback");
+  assert.equal(result.solver.fallback_reason, "CP_SAT_MODEL_TOO_LARGE");
+  assert.equal(processCalls, 0);
+});
+
+test("adapter keeps valid candidates and reports bounded rejection evidence for a mixed result", () => {
+  const state = createDemoState();
+  state.devices = [];
+  const adapter = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    validator: evaluateActions,
+    runProcess: () => {
+      state.devices.push({
+        id: "RACE-OCCUPANT",
+        rack_id: "CAB-02",
+        layer_id: "L01",
+        start_u: 1,
+        u_size: 2,
+        rated_power_w: 100,
+        real_power_w: null,
+        weight_kg: 5,
+        network_ports: 1,
+        status: "running",
+        data_source: "demo",
+      });
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          schema_version: 1,
+          engine: "cp_sat",
+          status: "optimal",
+          duration_ms: 9,
+          candidates: [{
+            objective_value: 1,
+            placements: [{ device_index: 0, rack_id: "CAB-01", layer_id: "L01", start_u: 1 }],
+          }, {
+            objective_value: 2,
+            placements: [{ device_index: 0, rack_id: "CAB-02", layer_id: "L01", start_u: 1 }],
+          }],
+        }),
+        stderr: "",
+      };
+    },
+  });
+
+  const result = adapter.solve(state, request(), { strategyId: "balanced_optimal" });
+
+  assert.equal(result.outcome, "success");
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].rack_id, "CAB-01");
+  assert.equal(result.solver.candidate_count, 1);
+  assert.equal(result.solver.validation_rejected_count, 1);
+  assert.deepEqual(result.solver.validation_rejection_summary, [
+    { code: "DEVICE_U_OVERLAP", count: 1 },
+  ]);
+});

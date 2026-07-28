@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createPlanningEngine } from "../src/planning/planning-engine.js";
 import { withAuthenticatedServer, withV02Server } from "./helpers.js";
 
 function placementRequest() {
@@ -177,4 +178,74 @@ test("viewer reads but cannot change the default placement strategy", async () =
     });
     assert.equal(forbidden.response.status, 403);
   });
+});
+
+test("structured placement requests reject invalid counts at the public boundary", async () => {
+  await withV02Server(async ({ repository, request }) => {
+    for (const count of [0, 1.5, 101]) {
+      const result = await request("/api/plans", {
+        method: "POST",
+        body: {
+          ...placementRequest(),
+          device: { ...placementRequest().device, count },
+        },
+      });
+      assert.equal(result.response.status, 400);
+      assert.equal(result.body.error, "PLACEMENT_COUNT_INVALID");
+    }
+    assert.equal(repository.read().plans.length, 0);
+  });
+});
+
+test("plan API exposes server-owned mixed CP-SAT validation evidence", async () => {
+  const beamPlanner = createPlanningEngine({
+    cpSatAdapter: {
+      solve: () => ({
+        outcome: "unavailable",
+        candidates: [],
+        solver: {
+          engine: "beam_search",
+          status: "disabled",
+          duration_ms: 0,
+          candidate_count: 0,
+          fallback_reason: null,
+        },
+      }),
+    },
+  });
+  const planner = {
+    recommend(...args) {
+      return {
+        ...beamPlanner.recommend(...args),
+        solver: {
+          engine: "cp_sat",
+          status: "optimal",
+          duration_ms: 11,
+          candidate_count: 1,
+          fallback_reason: null,
+          validation_rejected_count: 1,
+          validation_rejection_summary: [{ code: "DEVICE_U_OVERLAP", count: 1 }],
+        },
+      };
+    },
+  };
+
+  await withV02Server(async ({ request }) => {
+    const created = await request("/api/plans", {
+      method: "POST",
+      body: {
+        ...placementRequest(),
+        solver: {
+          validation_rejected_count: 999,
+          validation_rejection_summary: [{ code: "CLIENT_FORGED", count: 999 }],
+        },
+      },
+    });
+
+    assert.equal(created.response.status, 201);
+    assert.equal(created.body.solver.validation_rejected_count, 1);
+    assert.deepEqual(created.body.solver.validation_rejection_summary, [
+      { code: "DEVICE_U_OVERLAP", count: 1 },
+    ]);
+  }, { planner });
 });

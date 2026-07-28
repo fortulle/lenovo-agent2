@@ -71,10 +71,10 @@ CP_SAT_TIMEOUT_MS=2500
 
 ```powershell
 docker build -t datacenter-mgr:cp-sat .
-docker run --rm -p 3000:3000 --env-file .env --env HOST=0.0.0.0 --env CP_SAT_PYTHON=/opt/venv/bin/python datacenter-mgr:cp-sat
+docker run --rm -p 127.0.0.1:3000:3000 --env-file .env --env HOST=0.0.0.0 --env CP_SAT_PYTHON=/opt/venv/bin/python datacenter-mgr:cp-sat
 ```
 
-最后的 `--env HOST` 和 `--env CP_SAT_PYTHON` 明确覆盖了本地 `.env` 中的 Windows 路径与仅本机绑定设置，从而保持容器的外网监听与容器内 Python 运行时。远程用户仅需访问网站 URL；禁用 CP-SAT 或 Python 运行时不可用时，规划仍会使用 Beam Search 回退，不会停止规划功能。
+最后的 `--env HOST` 和 `--env CP_SAT_PYTHON` 明确覆盖了本地 `.env` 中的 Windows 路径与进程监听设置；容器内进程监听 `0.0.0.0`，但发布端口只绑定宿主机回环地址。远程访问必须使用下文记录的 HTTPS Compose profile。禁用 CP-SAT 或 Python 运行时不可用时，规划仍会使用 Beam Search 回退，不会停止规划功能。
 
 ## Docker 运行
 
@@ -86,7 +86,7 @@ docker compose up -d app
 docker compose ps
 ```
 
-默认只绑定 `127.0.0.1:3000`。需要局域网临时访问时，将 `APP_BIND_ADDRESS` 设为服务器内网地址，并通过防火墙限制来源。正式远程访问应启用 HTTPS 反向代理。
+默认只绑定 `127.0.0.1:3000`。远程访问必须使用 HTTPS Compose profile，不直接发布应用容器端口。
 
 HTTPS 模式需要把证书以 `deploy/certs/fullchain.pem` 和 `deploy/certs/privkey.pem` 挂载，然后设置 `TRUST_PROXY_HTTPS=true`：
 

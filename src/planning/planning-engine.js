@@ -1,10 +1,12 @@
 import { evaluateActions } from "../domain/constraint-engine.js";
 import {
   generateDividerCandidates,
+  generateDirectPlacementCandidates,
   generatePlacementCandidates,
 } from "./candidate-generator.js";
 import { createCpSatAdapter } from "./cp-sat-adapter.js";
 import { generateMigrationCandidates } from "./migration-planner.js";
+import { normalizePlacementCount } from "./placement-limits.js";
 import { scoreCandidate } from "./strategy-scorer.js";
 import { DEFAULT_STRATEGY_ID, strategyProfile } from "./strategy-profiles.js";
 
@@ -12,7 +14,7 @@ function normalizeRequest(request = {}) {
   return {
     ...structuredClone(request),
     id: request.id || "SRV-RECOMMEND",
-    count: Math.max(1, Number(request.count || 1)),
+    count: normalizePlacementCount(request.count),
     u_size: Number(request.u_size || 0),
     rated_power_w: Number(request.rated_power_w ?? request.power_w ?? 0),
     real_power_w: request.real_power_w ?? null,
@@ -149,6 +151,7 @@ export function createPlanningEngine({
       }
 
       const cpSat = cpSatAdapter.solve(state, request, { strategyId });
+      let solver = cpSat.solver;
       let generated;
       if (cpSat.outcome === "success") {
         generated = cpSat.candidates;
@@ -157,17 +160,36 @@ export function createPlanningEngine({
       } else {
         generated = generatePlacementCandidates(state, request, { maxBeams: 64, validator });
       }
-      const migration = generated.length > 0
+      let migration = generated.length > 0
         ? { candidates: [], assessments: [] }
         : generateMigrationCandidates(state, request, { maxCandidates: 32, validator });
-      const withMigration = generated.length > 0 ? generated : migration.candidates;
-      const scored = scoreCandidates(state, request, withMigration, {
+      let withMigration = generated.length > 0 ? generated : migration.candidates;
+      let scored = scoreCandidates(state, request, withMigration, {
         strategyId,
         weightMultipliers: options.weightMultipliers ?? {},
       });
-      const accepted = scored
+      let accepted = scored
         .filter((candidate) => candidate.eligible)
         .sort((left, right) => left.score - right.score || left.id.localeCompare(right.id));
+
+      if (cpSat.outcome === "success" && accepted.length === 0) {
+        generated = generateDirectPlacementCandidates(state, request, { maxBeams: 64, validator });
+        migration = { candidates: [], assessments: [] };
+        withMigration = generated;
+        scored = scoreCandidates(state, request, withMigration, {
+          strategyId,
+          weightMultipliers: options.weightMultipliers ?? {},
+        });
+        accepted = scored
+          .filter((candidate) => candidate.eligible)
+          .sort((left, right) => left.score - right.score || left.id.localeCompare(right.id));
+        solver = {
+          ...cpSat.solver,
+          engine: "beam_search",
+          status: "fallback",
+          fallback_reason: "CP_SAT_VALIDATION_REJECTED",
+        };
+      }
       const rejectionSummary = accepted.length === 0
         ? [{ code: withMigration.length > 0 ? "STRATEGY_INELIGIBLE" : "NO_CONTIGUOUS_INTERVAL", count: Math.max(1, withMigration.length) }]
         : [];
@@ -181,7 +203,7 @@ export function createPlanningEngine({
         rejection_summary: rejectionSummary,
         migration_assessments: migration.assessments,
         solver: {
-          ...cpSat.solver,
+          ...solver,
           candidate_count: Math.min(4, accepted.length),
         },
       };

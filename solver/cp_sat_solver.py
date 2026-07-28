@@ -1,6 +1,7 @@
 import json
 import sys
 import time
+from fractions import Fraction
 
 from ortools.sat.python import cp_model
 
@@ -8,14 +9,21 @@ from ortools.sat.python import cp_model
 SEED = 20260728
 MAX_CANDIDATES = 4
 MAX_TIME_MS = 2000
+MAX_DEVICE_COUNT = 100
+MAX_ASSIGNMENT_VARIABLES = 20_000
+
+
+class CpSatModelTooLarge(ValueError):
+    code = "CP_SAT_MODEL_TOO_LARGE"
 
 
 def _validated(payload):
     if payload.get("schema_version") != 1:
         raise ValueError("schema_version must equal 1")
     request = payload["request"]
-    if int(request["count"]) < 1:
-        raise ValueError("request.count must be positive")
+    count = request.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > MAX_DEVICE_COUNT:
+        raise ValueError(f"request.count must be an integer from 1 to {MAX_DEVICE_COUNT}")
     racks = sorted(payload.get("racks", []), key=lambda rack: rack["id"])
     slots = sorted(payload.get("slots", []), key=lambda slot: slot["id"])
     rack_ids = {rack["id"] for rack in racks}
@@ -28,6 +36,10 @@ def _validated(payload):
         if coordinate not in physical_coordinates:
             physical_coordinates.add(coordinate)
             unique_slots.append(slot)
+    if count * len(unique_slots) > MAX_ASSIGNMENT_VARIABLES:
+        raise CpSatModelTooLarge(
+            f"{CpSatModelTooLarge.code}: assignment variable count exceeds {MAX_ASSIGNMENT_VARIABLES}"
+        )
     return {
         **payload,
         "max_candidates": min(MAX_CANDIDATES, max(1, int(payload.get("max_candidates", MAX_CANDIDATES)))),
@@ -35,6 +47,39 @@ def _validated(payload):
         "racks": racks,
         "slots": unique_slots,
     }
+
+
+def _fraction(value):
+    return Fraction(str(value))
+
+
+def _strictly_below_limit(current, increment, capacity, count):
+    current_value = _fraction(current)
+    increment_value = _fraction(increment)
+    capacity_value = _fraction(capacity)
+    threshold = Fraction(4, 5) * capacity_value
+    if capacity_value <= 0 or current_value >= threshold:
+        return 0
+    if increment_value <= 0:
+        return count
+    quotient = (threshold - current_value) / increment_value
+    ceiling = (quotient.numerator + quotient.denominator - 1) // quotient.denominator
+    return min(count, max(0, ceiling - 1))
+
+
+def _consolidated_rack_limit(rack, request, count):
+    metrics = [
+        ("current_power_w", "rated_power_w", "design_power_w"),
+        ("current_weight_kg", "weight_kg", "max_weight_kg"),
+        ("current_ports", "network_ports", "port_limit"),
+        ("current_u", "u_size", "usable_u"),
+    ]
+    limits = [
+        _strictly_below_limit(rack[current], request[increment], rack[capacity], count)
+        for current, increment, capacity in metrics
+        if current in rack and capacity in rack
+    ]
+    return min(limits, default=count)
 
 
 def _status_name(status):
@@ -49,7 +94,17 @@ def _status_name(status):
 
 def solve_problem(raw_payload):
     started = time.monotonic()
-    payload = _validated(raw_payload)
+    try:
+        payload = _validated(raw_payload)
+    except CpSatModelTooLarge as error:
+        return {
+            "schema_version": 1,
+            "engine": "cp_sat",
+            "status": "unknown",
+            "error_code": error.code,
+            "duration_ms": int(round((time.monotonic() - started) * 1000)),
+            "candidates": [],
+        }
     request = payload["request"]
     racks = payload["racks"]
     slots = payload["slots"]
@@ -93,6 +148,8 @@ def solve_problem(raw_payload):
         model.add(chosen * int(request["rated_power_w"]) <= int(rack["remaining_power_w"]))
         model.add(chosen * int(request["weight_kg"]) <= int(rack["remaining_weight_kg"]))
         model.add(chosen * int(request["network_ports"]) <= int(rack["remaining_ports"]))
+        if payload["strategy_id"] == "consolidated":
+            model.add(chosen <= _consolidated_rack_limit(rack, request, count))
 
     if request.get("replica_group"):
         for field in ("source_id", "network_switch_id"):
@@ -133,8 +190,12 @@ def solve_problem(raw_payload):
         model.add(ratio * int(rack["design_power_w"]) >= projected * 10000)
         utilization.append(ratio)
 
+    slot_costs = [int(slot["soft_cost"]) for slot in slots]
+    minimum_slot_cost = min(slot_costs, default=0)
+    maximum_slot_cost = max(slot_costs, default=minimum_slot_cost)
+    soft_cost_span = count * (maximum_slot_cost - minimum_slot_cost)
     soft_cost = sum(
-        int(slot["soft_cost"]) * assignments[device_index, slot_index]
+        (int(slot["soft_cost"]) - minimum_slot_cost) * assignments[device_index, slot_index]
         for device_index in range(count)
         for slot_index, slot in enumerate(slots)
     )
@@ -145,11 +206,18 @@ def solve_problem(raw_payload):
             for rack in racks
             if not rack["activated"]
         )
-        model.minimize(new_racks * 1_000_000 + sum(used_racks.values()) * 100_000 + soft_cost)
+        used_rack_coefficient = soft_cost_span + 1
+        used_rack_span = min(count, len(racks))
+        new_rack_coefficient = used_rack_span * used_rack_coefficient + soft_cost_span + 1
+        model.minimize(
+            new_racks * new_rack_coefficient
+            + sum(used_racks.values()) * used_rack_coefficient
+            + soft_cost
+        )
     elif strategy == "load_balanced":
         max_utilization = model.new_int_var(0, 10000, "max_power_utilization")
         model.add_max_equality(max_utilization, utilization)
-        model.minimize(max_utilization * 100_000 + soft_cost)
+        model.minimize(max_utilization * (soft_cost_span + 1) + soft_cost)
     else:
         model.minimize(soft_cost)
 

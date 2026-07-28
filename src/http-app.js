@@ -37,7 +37,7 @@ const contentTypes = {
 };
 
 function errorStatus(code) {
-  if (["INVALID_JSON", "AGENT_INPUT_INVALID", "PLACEMENT_STRATEGY_INVALID"].includes(code)) return 400;
+  if (["INVALID_JSON", "AGENT_INPUT_INVALID", "PLACEMENT_STRATEGY_INVALID", "PLACEMENT_COUNT_INVALID"].includes(code)) return 400;
   if (code === "ASSISTANT_INPUT_INVALID") return 400;
   if (["AUTH_REQUIRED", "INVALID_CREDENTIALS"].includes(code)) return 401;
   if (["FORBIDDEN", "ORIGIN_MISMATCH"].includes(code)) return 403;
@@ -78,9 +78,9 @@ export function createServerApp({
   agentGateway = null,
   auth = null,
   assistantSessionStore = createAssistantSessionStore(),
+  planner = createPlanningEngine(),
 }) {
   const router = createRouter();
-  const planner = createPlanningEngine();
   const planService = createPlanService({
     repository,
     planner,

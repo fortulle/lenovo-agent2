@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { evaluateActions } from "../domain/constraint-engine.js";
 import { scorePlanningCandidate } from "../planning/planning-engine.js";
+import { normalizePlacementCount } from "../planning/placement-limits.js";
 
 const transitions = {
   draft: ["planned"],
@@ -37,11 +38,43 @@ const immutableDeviceFields = [
 ];
 
 function expectedPlacedDevices(requestDevice) {
-  const count = Math.max(1, Number(requestDevice.count || 1));
+  const count = normalizePlacementCount(requestDevice.count);
   return Array.from({ length: count }, (_, index) => ({
     ...requestDevice,
     id: count > 1 ? `${requestDevice.id}-${index + 1}` : requestDevice.id,
   }));
+}
+
+function safeSolverCode(value) {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : null;
+}
+
+function safeSolverMetadata(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const validationRejectedCount = Math.min(4, Math.max(0,
+    Number.isInteger(value.validation_rejected_count) ? value.validation_rejected_count : 0));
+  const validationRejectionSummary = (Array.isArray(value.validation_rejection_summary)
+    ? value.validation_rejection_summary
+    : [])
+    .slice(0, 4)
+    .map((item) => ({
+      code: safeSolverCode(item?.code),
+      count: Math.min(4, Math.max(1, Number.isInteger(item?.count) ? item.count : 1)),
+    }))
+    .filter((item) => item.code);
+  const result = {
+    engine: value.engine === "cp_sat" ? "cp_sat" : "beam_search",
+    status: typeof value.status === "string" ? value.status.slice(0, 32) : "unknown",
+    duration_ms: Math.min(10_000, Math.max(0, Number(value.duration_ms) || 0)),
+    candidate_count: Math.min(4, Math.max(0,
+      Number.isInteger(value.candidate_count) ? value.candidate_count : 0)),
+    fallback_reason: safeSolverCode(value.fallback_reason),
+  };
+  if (validationRejectedCount > 0) {
+    result.validation_rejected_count = validationRejectedCount;
+    result.validation_rejection_summary = validationRejectionSummary;
+  }
+  return result;
 }
 
 function preservesFacts(actions, requestDevice) {
@@ -368,7 +401,7 @@ export function createPlanService({
       base_version: state.version + 1,
       snapshot_version: state.version + 1,
       strategy_id: strategyId,
-      solver: clone(planning.solver ?? null),
+      solver: safeSolverMetadata(planning.solver),
       baseline_candidate_id: planning.candidates[0]?.id ?? null,
       original_candidates: clone(planning.candidates),
       selected_candidate_id: chosen?.id ?? null,
@@ -412,6 +445,8 @@ export function createPlanService({
           solver_duration_ms: plan.solver?.duration_ms ?? null,
           solver_candidate_count: plan.solver?.candidate_count ?? null,
           solver_fallback_reason: plan.solver?.fallback_reason ?? null,
+          solver_validation_rejected_count: plan.solver?.validation_rejected_count ?? 0,
+          solver_validation_rejection_summary: clone(plan.solver?.validation_rejection_summary ?? []),
           baseline_candidate_id: plan.baseline_candidate_id,
           final_candidate_id: plan.selected_candidate_id,
           agent_model: plan.agent_intervention?.model ?? null,

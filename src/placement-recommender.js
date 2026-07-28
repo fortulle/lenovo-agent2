@@ -1,6 +1,23 @@
 import { createDemoState } from "./demo-state.js";
 import { createPlanningEngine } from "./planning/planning-engine.js";
 
+const legacyBeamAdapter = Object.freeze({
+  solve() {
+    return {
+      outcome: "unavailable",
+      candidates: [],
+      solver: {
+        engine: "beam_search",
+        status: "disabled",
+        duration_ms: 0,
+        candidate_count: 0,
+        fallback_reason: null,
+      },
+    };
+  },
+});
+const legacyPlanningEngine = createPlanningEngine({ cpSatAdapter: legacyBeamAdapter });
+
 function canonicalLayerId(layerId) {
   const match = typeof layerId === "string" ? layerId.match(/(L0[1-4])$/) : null;
   return match ? match[1] : layerId;
@@ -45,7 +62,7 @@ export function recommendPlacement(data, rawSpec, options = {}) {
     rated_power_w: Number(rawSpec.rated_power_w ?? rawSpec.power_w ?? 0),
     preferred_rack_ids: rawSpec.preferred_rack_ids ?? rawSpec.preferred_cabinet_ids ?? [],
   };
-  const result = createPlanningEngine().recommend(state, request, {
+  const result = legacyPlanningEngine.recommend(state, request, {
     limit: options.limit ?? rawSpec.limit ?? 8,
     strategyId: options.strategyId ?? rawSpec.strategy_id,
     weightMultipliers: options.weightMultipliers,

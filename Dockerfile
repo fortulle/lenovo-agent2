@@ -14,14 +14,16 @@ RUN python3 -m venv /opt/venv \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY --chown=node:node server.js ./
-COPY --chown=node:node src ./src
-COPY --chown=node:node public ./public
-COPY --chown=node:node data/seed ./data/seed
-COPY --chown=node:node solver/cp_sat_solver.py ./solver/cp_sat_solver.py
-COPY --chown=node:node scripts/reset-demo-data.js ./scripts/reset-demo-data.js
+COPY server.js ./
+COPY src ./src
+COPY public ./public
+COPY data/seed ./data/seed
+COPY solver/cp_sat_solver.py ./solver/cp_sat_solver.py
+COPY scripts/reset-demo-data.js ./scripts/reset-demo-data.js
 
-RUN mkdir -p /app/data/runtime && chown -R node:node /app/data/runtime
+RUN mkdir -p /app/data/runtime && chown node:node /app/data/runtime \
+    && chmod -R a-w /app \
+    && chmod u+w /app/data/runtime
 
 USER node
 
