@@ -60,6 +60,7 @@ export function startE2EStack() {
     AGENT_MODEL: "e2e-agent-model",
     AGENT_TIMEOUT_MS: "2000",
     MOCK_AGENT_API_KEY: "e2e-only-agent-key",
+    CP_SAT_ENABLED: "false",
   });
   return {
     mock_agent_pid: launch("scripts/mock-agent-server.js", "mock-agent", env, outputDirectory),

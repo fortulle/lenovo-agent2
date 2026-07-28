@@ -138,4 +138,116 @@ test("planner explains why no physical candidate exists", () => {
   });
   assert.deepEqual(result.candidates, []);
   assert.ok(result.rejection_summary.some((item) => item.code === "DEVICE_U_UNSUPPORTED"));
+  assert.deepEqual(result.solver, {
+    engine: "beam_search",
+    status: "not_run",
+    duration_ms: 0,
+    candidate_count: 0,
+    fallback_reason: null,
+  });
+});
+
+test("planner prefers CP-SAT candidates and clamps the result to four", () => {
+  const state = createDemoState();
+  const fake = {
+    solve() {
+      const base = createPlanningEngine({
+        cpSatAdapter: {
+          solve: () => ({
+            outcome: "unavailable",
+            candidates: [],
+            solver: {
+              engine: "beam_search",
+              status: "disabled",
+              duration_ms: 0,
+              candidate_count: 0,
+              fallback_reason: null,
+            },
+          }),
+        },
+      }).recommend(state, request({ id: "INNER" }), { limit: 1 }).candidates[0];
+      return {
+        outcome: "success",
+        candidates: [1, 2, 3, 4, 5].map((number) => ({
+          ...structuredClone(base),
+          id: `CP-${number}`,
+        })),
+        solver: {
+          engine: "cp_sat",
+          status: "optimal",
+          duration_ms: 10,
+          candidate_count: 5,
+          fallback_reason: null,
+        },
+      };
+    },
+  };
+  const result = createPlanningEngine({ cpSatAdapter: fake })
+    .recommend(state, request({ id: "OUTER" }), { limit: 8 });
+
+  assert.equal(result.candidates.length, 4);
+  assert.equal(result.solver.engine, "cp_sat");
+});
+
+test("planner sends CP-SAT infeasible results to dividers without technical fallback", () => {
+  const state = createDemoState();
+  state.devices = [{
+    id: "FIXED-L01-CP",
+    rack_id: "CAB-01",
+    layer_id: "L01",
+    start_u: 1,
+    u_size: 10,
+    rated_power_w: 100,
+    real_power_w: null,
+    weight_kg: 10,
+    network_ports: 1,
+    movable: false,
+    criticality: "normal",
+    maintenance_window: null,
+    status: "running",
+    data_source: "demo",
+  }];
+  state.racks = state.racks.map((rack) => rack.id === "CAB-01" ? rack : { ...rack, role: "network" });
+  const cpSatAdapter = {
+    solve: () => ({
+      outcome: "infeasible",
+      candidates: [],
+      solver: {
+        engine: "cp_sat",
+        status: "infeasible",
+        duration_ms: 5,
+        candidate_count: 0,
+        fallback_reason: null,
+      },
+    }),
+  };
+  const result = createPlanningEngine({ cpSatAdapter })
+    .recommend(state, request({ id: "DIVIDER-CP", u_size: 9 }));
+
+  assert.ok(result.candidates.some((candidate) =>
+    candidate.actions.some((action) => action.type === "set_dividers")));
+  assert.equal(result.solver.status, "infeasible");
+  assert.equal(result.solver.fallback_reason, null);
+});
+
+test("planner records Beam fallback when CP-SAT is unavailable", () => {
+  const cpSatAdapter = {
+    solve: () => ({
+      outcome: "unavailable",
+      candidates: [],
+      solver: {
+        engine: "beam_search",
+        status: "fallback",
+        duration_ms: 2_500,
+        candidate_count: 0,
+        fallback_reason: "CP_SAT_TIMEOUT",
+      },
+    }),
+  };
+  const result = createPlanningEngine({ cpSatAdapter })
+    .recommend(createDemoState(), request());
+
+  assert.ok(result.candidates.length > 0);
+  assert.equal(result.solver.engine, "beam_search");
+  assert.equal(result.solver.fallback_reason, "CP_SAT_TIMEOUT");
 });

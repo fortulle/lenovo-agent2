@@ -124,11 +124,20 @@ function toCandidate(beam) {
   };
 }
 
-export function generatePlacementCandidates(state, request, { maxBeams = 64, validator = evaluateActions } = {}) {
+export function generateDirectPlacementCandidates(state, request, {
+  maxBeams = 64,
+  validator = evaluateActions,
+} = {}) {
   const beamLimit = Math.max(1, Math.min(256, Number(maxBeams) || 64));
-  const direct = expandPlacementBeams(state, request, { maxBeams: beamLimit, validator });
-  if (direct.length > 0) return direct.map(toCandidate);
+  return expandPlacementBeams(state, request, { maxBeams: beamLimit, validator }).map(toCandidate);
+}
+
+export function generateDividerCandidates(state, request, {
+  maxBeams = 64,
+  validator = evaluateActions,
+} = {}) {
   if (request.u_size === 10) return [];
+  const beamLimit = Math.max(1, Math.min(256, Number(maxBeams) || 64));
 
   const dividerBeams = [];
   for (const rack of state.racks.filter((item) => item.role === "server")) {
@@ -155,4 +164,10 @@ export function generatePlacementCandidates(state, request, { maxBeams = 64, val
     .sort((left, right) => actionKey(left.actions).localeCompare(actionKey(right.actions)))
     .slice(0, beamLimit)
     .map(toCandidate);
+}
+
+export function generatePlacementCandidates(state, request, options = {}) {
+  const direct = generateDirectPlacementCandidates(state, request, options);
+  if (direct.length > 0) return direct;
+  return generateDividerCandidates(state, request, options);
 }

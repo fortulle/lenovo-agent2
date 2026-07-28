@@ -169,3 +169,57 @@ test("server removal plan replaces client display facts with canonical inventory
   assert.equal(plan.actions[0].device.business_id, removable.business_id);
   assert.equal(plan.actions[0].device.maintenance_window, removable.maintenance_window);
 });
+
+test("placement plan persists planner-owned solver provenance in plan and audit", async () => {
+  const repository = createMemoryRepository(createDemoState());
+  const baselinePlanner = createPlanningEngine({
+    cpSatAdapter: {
+      solve: () => ({
+        outcome: "unavailable",
+        candidates: [],
+        solver: {
+          engine: "beam_search",
+          status: "disabled",
+          duration_ms: 0,
+          candidate_count: 0,
+          fallback_reason: null,
+        },
+      }),
+    },
+  });
+  const planner = {
+    recommend(...args) {
+      return {
+        ...baselinePlanner.recommend(...args),
+        solver: {
+          engine: "cp_sat",
+          status: "optimal",
+          duration_ms: 17,
+          candidate_count: 2,
+          fallback_reason: null,
+        },
+      };
+    },
+  };
+  const service = createPlanService({
+    repository,
+    planner,
+    executor: createSimulatedExecutionAdapter(),
+  });
+
+  const plan = await service.create({
+    kind: "placement",
+    device: sampleDevice({ id: "SOLVER-PROVENANCE" }),
+    solver: { engine: "client-forged", status: "forged", candidate_count: 999 },
+  }, "planner");
+
+  assert.equal(plan.solver.engine, "cp_sat");
+  assert.equal(plan.solver.candidate_count, 2);
+  const audit = repository.read().audit.find((entry) =>
+    entry.entity_id === plan.id && entry.action === "plan_created");
+  assert.equal(audit.details.solver_engine, "cp_sat");
+  assert.equal(audit.details.solver_status, "optimal");
+  assert.equal(audit.details.solver_duration_ms, 17);
+  assert.equal(audit.details.solver_candidate_count, 2);
+  assert.equal(audit.details.solver_fallback_reason, null);
+});

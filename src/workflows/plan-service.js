@@ -315,7 +315,7 @@ export function createPlanService({
     let planning;
     if (effectiveRequest.kind === "placement") {
       planning = planner.recommend(state, effectiveRequest.device ?? {}, {
-        limit: effectiveRequest.limit ?? 8,
+        limit: effectiveRequest.limit ?? 4,
         strategyId,
       });
     } else if (["alarm_remediation", "change", "removal"].includes(effectiveRequest.kind) && Array.isArray(effectiveRequest.actions)) {
@@ -368,6 +368,7 @@ export function createPlanService({
       base_version: state.version + 1,
       snapshot_version: state.version + 1,
       strategy_id: strategyId,
+      solver: clone(planning.solver ?? null),
       baseline_candidate_id: planning.candidates[0]?.id ?? null,
       original_candidates: clone(planning.candidates),
       selected_candidate_id: chosen?.id ?? null,
@@ -406,6 +407,11 @@ export function createPlanService({
           device_ids: plan.actions.map((action) => action.device_id ?? action.device?.id).filter(Boolean),
           risk: plan.risk,
           strategy_id: plan.strategy_id,
+          solver_engine: plan.solver?.engine ?? null,
+          solver_status: plan.solver?.status ?? null,
+          solver_duration_ms: plan.solver?.duration_ms ?? null,
+          solver_candidate_count: plan.solver?.candidate_count ?? null,
+          solver_fallback_reason: plan.solver?.fallback_reason ?? null,
           baseline_candidate_id: plan.baseline_candidate_id,
           final_candidate_id: plan.selected_candidate_id,
           agent_model: plan.agent_intervention?.model ?? null,

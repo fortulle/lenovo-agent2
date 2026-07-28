@@ -1,5 +1,9 @@
 import { evaluateActions } from "../domain/constraint-engine.js";
-import { generatePlacementCandidates } from "./candidate-generator.js";
+import {
+  generateDividerCandidates,
+  generatePlacementCandidates,
+} from "./candidate-generator.js";
+import { createCpSatAdapter } from "./cp-sat-adapter.js";
 import { generateMigrationCandidates } from "./migration-planner.js";
 import { scoreCandidate } from "./strategy-scorer.js";
 import { DEFAULT_STRATEGY_ID, strategyProfile } from "./strategy-profiles.js";
@@ -114,12 +118,15 @@ function scoreCandidates(state, request, candidates, options) {
   return candidates.map((candidate) => scorePlanningCandidate(state, request, candidate, options));
 }
 
-export function createPlanningEngine({ validator = evaluateActions } = {}) {
+export function createPlanningEngine({
+  validator = evaluateActions,
+  cpSatAdapter = createCpSatAdapter({ validator }),
+} = {}) {
   return {
     recommend(state, rawRequest, options = {}) {
       const request = normalizeRequest(rawRequest);
       const strategyId = options.strategyId ?? DEFAULT_STRATEGY_ID;
-      const limit = Math.max(1, Number(options.limit) || 8);
+      const limit = Math.max(1, Math.min(4, Number(options.limit) || 4));
       strategyProfile(strategyId);
 
       if (!Number.isInteger(request.u_size) || request.u_size <= 0 || request.u_size > 10) {
@@ -131,10 +138,25 @@ export function createPlanningEngine({ validator = evaluateActions } = {}) {
           rejected_count: 1,
           rejection_summary: [{ code: "DEVICE_U_UNSUPPORTED", count: 1 }],
           migration_assessments: [],
+          solver: {
+            engine: "beam_search",
+            status: "not_run",
+            duration_ms: 0,
+            candidate_count: 0,
+            fallback_reason: null,
+          },
         };
       }
 
-      const generated = generatePlacementCandidates(state, request, { maxBeams: 64, validator });
+      const cpSat = cpSatAdapter.solve(state, request, { strategyId });
+      let generated;
+      if (cpSat.outcome === "success") {
+        generated = cpSat.candidates;
+      } else if (cpSat.outcome === "infeasible") {
+        generated = generateDividerCandidates(state, request, { maxBeams: 64, validator });
+      } else {
+        generated = generatePlacementCandidates(state, request, { maxBeams: 64, validator });
+      }
       const migration = generated.length > 0
         ? { candidates: [], assessments: [] }
         : generateMigrationCandidates(state, request, { maxCandidates: 32, validator });
@@ -158,6 +180,10 @@ export function createPlanningEngine({ validator = evaluateActions } = {}) {
         rejected_count: scored.length - accepted.length + (scored.length === 0 ? 1 : 0),
         rejection_summary: rejectionSummary,
         migration_assessments: migration.assessments,
+        solver: {
+          ...cpSat.solver,
+          candidate_count: Math.min(4, accepted.length),
+        },
       };
     },
   };
