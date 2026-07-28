@@ -96,3 +96,105 @@ test("adapter enforces the four-candidate contract", () => {
   assert.equal(result.outcome, "unavailable");
   assert.equal(result.solver.fallback_reason, "CP_SAT_CONTRACT_INVALID");
 });
+
+test("adapter requires numeric integer device indexes and placement fields", () => {
+  const state = createDemoState();
+  state.devices = [];
+  for (const placement of [
+    { device_index: "0", rack_id: "CAB-01", layer_id: "L01", start_u: 1 },
+    { device_index: 0, rack_id: "CAB-01", layer_id: "L01", start_u: "1" },
+  ]) {
+    const result = adapterReturning({
+      schema_version: 1,
+      engine: "cp_sat",
+      status: "optimal",
+      duration_ms: 1,
+      candidates: [{ objective_value: 1, placements: [placement] }],
+    }).solve(state, request(), { strategyId: "balanced_optimal" });
+    assert.equal(result.outcome, "unavailable");
+    assert.equal(result.solver.fallback_reason, "CP_SAT_CONTRACT_INVALID");
+  }
+});
+
+test("adapter requires a finite numeric CP-SAT objective", () => {
+  const state = createDemoState();
+  state.devices = [];
+  const stringObjective = adapterReturning({
+    schema_version: 1,
+    engine: "cp_sat",
+    status: "optimal",
+    duration_ms: 1,
+    candidates: [{
+      objective_value: "1",
+      placements: [{ device_index: 0, rack_id: "CAB-01", layer_id: "L01", start_u: 1 }],
+    }],
+  }).solve(state, request(), { strategyId: "balanced_optimal" });
+
+  assert.equal(stringObjective.outcome, "unavailable");
+  assert.equal(stringObjective.solver.fallback_reason, "CP_SAT_CONTRACT_INVALID");
+
+  const nonFiniteObjective = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    validator: evaluateActions,
+    runProcess: () => ({
+      status: 0,
+      stdout: '{"schema_version":1,"engine":"cp_sat","status":"optimal","duration_ms":1,"candidates":[{"objective_value":1e999,"placements":[{"device_index":0,"rack_id":"CAB-01","layer_id":"L01","start_u":1}]}]}',
+      stderr: "",
+    }),
+  }).solve(state, request(), { strategyId: "balanced_optimal" });
+  assert.equal(nonFiniteObjective.outcome, "unavailable");
+  assert.equal(nonFiniteObjective.solver.fallback_reason, "CP_SAT_CONTRACT_INVALID");
+});
+
+test("adapter rejects contradictory candidate-bearing infeasible responses", () => {
+  const result = adapterReturning({
+    schema_version: 1,
+    engine: "cp_sat",
+    status: "infeasible",
+    duration_ms: 1,
+    candidates: [{ objective_value: 1, placements: [] }],
+  }).solve(createDemoState(), request(), { strategyId: "balanced_optimal" });
+
+  assert.equal(result.outcome, "unavailable");
+  assert.equal(result.solver.fallback_reason, "CP_SAT_CONTRACT_INVALID");
+});
+
+test("adapter maps unknown runtime and validator codes to the stable process fallback", () => {
+  const state = createDemoState();
+  state.devices = [];
+  const runtime = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    runProcess: () => { throw Object.assign(new Error("internal detail"), { code: "E_PRIVATE" }); },
+  }).solve(state, request(), { strategyId: "balanced_optimal" });
+  assert.equal(runtime.solver.fallback_reason, "CP_SAT_PROCESS_FAILED");
+
+  const validator = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    validator: () => { throw Object.assign(new Error("internal detail"), { code: "E_PRIVATE" }); },
+    runProcess: () => ({
+      status: 0,
+      stdout: JSON.stringify({
+        schema_version: 1,
+        engine: "cp_sat",
+        status: "optimal",
+        duration_ms: 1,
+        candidates: [{
+          objective_value: 1,
+          placements: [{ device_index: 0, rack_id: "CAB-01", layer_id: "L01", start_u: 1 }],
+        }],
+      }),
+      stderr: "",
+    }),
+  }).solve(state, request(), { strategyId: "balanced_optimal" });
+  assert.equal(validator.solver.fallback_reason, "CP_SAT_PROCESS_FAILED");
+});
+
+test("adapter measures an immediate process failure instead of reporting the timeout", () => {
+  const result = createCpSatAdapter({
+    config: { enabled: true, pythonPath: "python", timeoutMs: 2_500 },
+    runProcess: () => ({ status: null, stdout: "", stderr: "", error: { code: "ETIMEDOUT" } }),
+  }).solve(createDemoState(), request(), { strategyId: "balanced_optimal" });
+
+  assert.equal(result.solver.fallback_reason, "CP_SAT_TIMEOUT");
+  assert.notEqual(result.solver.duration_ms, 2_500);
+});

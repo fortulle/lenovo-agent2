@@ -9,6 +9,17 @@ import { placementDevice } from "./candidate-generator.js";
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const defaultScriptPath = join(root, "solver", "cp_sat_solver.py");
 const MAX_BUFFER = 2_000_000;
+const STABLE_FAILURE_CODES = new Set([
+  "CP_SAT_PYTHON_UNAVAILABLE",
+  "CP_SAT_TIMEOUT",
+  "CP_SAT_OUTPUT_TOO_LARGE",
+  "CP_SAT_DEPENDENCY_MISSING",
+  "CP_SAT_PROCESS_FAILED",
+  "CP_SAT_OUTPUT_INVALID",
+  "CP_SAT_CONTRACT_INVALID",
+  "CP_SAT_UNKNOWN",
+  "CP_SAT_VALIDATION_REJECTED",
+]);
 
 function metadata(status, durationMs = 0, candidateCount = 0, fallbackReason = null, engine = "cp_sat") {
   return {
@@ -36,6 +47,10 @@ function processFailure(result) {
   return "CP_SAT_PROCESS_FAILED";
 }
 
+function stableFailureCode(code) {
+  return STABLE_FAILURE_CODES.has(code) ? code : "CP_SAT_PROCESS_FAILED";
+}
+
 function parseOutput(result) {
   if (result.error || result.status !== 0) {
     throw Object.assign(new Error("CP-SAT process failed"), { code: processFailure(result) });
@@ -51,14 +66,31 @@ function matchedSlot(problem, placement) {
   return problem.slots.find((slot) =>
     slot.rack_id === placement.rack_id
     && slot.layer_id === placement.layer_id
-    && slot.start_u === Number(placement.start_u));
+    && slot.start_u === placement.start_u);
 }
 
 function candidateFromOutput(state, request, problem, output, validator, index) {
-  if (!Array.isArray(output.placements) || output.placements.length !== request.count) {
+  if (
+    !output
+    || typeof output !== "object"
+    || Array.isArray(output)
+    || !Number.isFinite(output.objective_value)
+    || !Array.isArray(output.placements)
+    || output.placements.length !== request.count
+  ) {
     throw Object.assign(new Error("Candidate placement count is invalid"), { code: "CP_SAT_CONTRACT_INVALID" });
   }
-  const indexes = new Set(output.placements.map((placement) => Number(placement.device_index)));
+  if (output.placements.some((placement) =>
+    !placement
+    || typeof placement !== "object"
+    || Array.isArray(placement)
+    || !Number.isInteger(placement.device_index)
+    || typeof placement.rack_id !== "string"
+    || typeof placement.layer_id !== "string"
+    || !Number.isInteger(placement.start_u))) {
+    throw Object.assign(new Error("Candidate placement fields are invalid"), { code: "CP_SAT_CONTRACT_INVALID" });
+  }
+  const indexes = new Set(output.placements.map((placement) => placement.device_index));
   if (indexes.size !== request.count || [...indexes].some((value) => value < 0 || value >= request.count)) {
     throw Object.assign(new Error("Candidate device indexes are invalid"), { code: "CP_SAT_CONTRACT_INVALID" });
   }
@@ -81,7 +113,7 @@ function candidateFromOutput(state, request, problem, output, validator, index) 
     layer_id: actions[0]?.layer_id ?? null,
     actions,
     validation,
-    cp_sat_objective: Number(output.objective_value),
+    cp_sat_objective: output.objective_value,
   };
 }
 
@@ -106,22 +138,29 @@ export function createCpSatAdapter({
         timeLimitMs: 2_000,
       });
       let payload;
+      let processDurationMs = 0;
       try {
         const serialized = JSON.stringify(problem);
         if (Buffer.byteLength(serialized, "utf8") > MAX_BUFFER) {
           return unavailable("CP_SAT_CONTRACT_INVALID");
         }
-        const result = runProcess(config.pythonPath, [scriptPath], {
-          input: serialized,
-          encoding: "utf8",
-          timeout: config.timeoutMs,
-          maxBuffer: MAX_BUFFER,
-          windowsHide: true,
-          shell: false,
-        });
+        const startedAt = performance.now();
+        let result;
+        try {
+          result = runProcess(config.pythonPath, [scriptPath], {
+            input: serialized,
+            encoding: "utf8",
+            timeout: config.timeoutMs,
+            maxBuffer: MAX_BUFFER,
+            windowsHide: true,
+            shell: false,
+          });
+        } finally {
+          processDurationMs = Math.max(0, Math.round(performance.now() - startedAt));
+        }
         payload = parseOutput(result);
       } catch (error) {
-        return unavailable(error.code ?? "CP_SAT_PROCESS_FAILED", config.timeoutMs);
+        return unavailable(stableFailureCode(error.code), processDurationMs);
       }
       if (
         payload?.schema_version !== 1
@@ -129,6 +168,7 @@ export function createCpSatAdapter({
         || !["optimal", "feasible", "infeasible", "unknown"].includes(payload.status)
         || !Array.isArray(payload.candidates)
         || payload.candidates.length > 4
+        || (payload.status === "infeasible" && payload.candidates.length !== 0)
       ) return unavailable("CP_SAT_CONTRACT_INVALID", payload?.duration_ms);
       if (payload.status === "infeasible") {
         return {
@@ -155,7 +195,7 @@ export function createCpSatAdapter({
           solver: metadata(payload.status, payload.duration_ms, allowed.length),
         };
       } catch (error) {
-        return unavailable(error.code ?? "CP_SAT_CONTRACT_INVALID", payload.duration_ms);
+        return unavailable(stableFailureCode(error.code), payload.duration_ms);
       }
     },
   };
