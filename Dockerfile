@@ -1,26 +1,27 @@
-FROM node:22-alpine AS runtime
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-pip python3-venv \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-ENV NODE_ENV=production \
-    HOST=0.0.0.0 \
-    PORT=3000
+
+COPY requirements-solver.txt ./
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir -r requirements-solver.txt
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev
 
-COPY --chown=node:node server.js ./
-COPY --chown=node:node src ./src
-COPY --chown=node:node public ./public
-COPY --chown=node:node data/seed ./data/seed
-COPY --chown=node:node scripts/reset-demo-data.js ./scripts/reset-demo-data.js
+COPY . .
 
-RUN mkdir -p /app/data/runtime && chown -R node:node /app/data/runtime
+ENV HOST=0.0.0.0
+ENV PORT=3000
+ENV CP_SAT_ENABLED=true
+ENV CP_SAT_PYTHON=/opt/venv/bin/python
+ENV CP_SAT_TIMEOUT_MS=2500
 
-USER node
 EXPOSE 3000
-VOLUME ["/app/data/runtime"]
 
-HEALTHCHECK --interval=20s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/health/ready >/dev/null || exit 1
-
-CMD ["node", "server.js"]
+CMD ["npm", "start"]

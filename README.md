@@ -50,6 +50,32 @@ Windows 默认使用已安装的 Microsoft Edge。Linux 首次运行前执行 `n
 6. 在“报警诊断”触发“模拟功率过高”，依次执行 Agent 诊断、生成处置方案、最终确认和恢复验证。
 7. 在“变更审计”展示策略、Agent 干预、执行和报警恢复记录，最后重置演示数据。
 
+## CP-SAT 规划求解器
+
+在 Windows 本地安装求解器依赖：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-solver.txt
+```
+
+在本地 `.env` 中配置：
+
+```dotenv
+CP_SAT_ENABLED=true
+CP_SAT_PYTHON=.venv\Scripts\python.exe
+CP_SAT_TIMEOUT_MS=2500
+```
+
+构建和启动包含 CP-SAT 运行时的容器：
+
+```powershell
+docker build -t datacenter-mgr:cp-sat .
+docker run --rm -p 3000:3000 --env-file .env datacenter-mgr:cp-sat
+```
+
+远程用户仅需访问网站 URL；Python 运行时位于服务器容器内。禁用 CP-SAT 或 Python 运行时不可用时，规划仍会使用 Beam Search 回退，不会停止规划功能。
+
 ## Docker 运行
 
 先在当前终端设置所需环境变量，再启动应用：

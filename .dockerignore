@@ -1,13 +1,10 @@
 .git
-.worktrees
 .env
 .env.*
 !.env.example
+.venv
 node_modules
+data/runtime
 output
 playwright-report
 test-results
-tests
-docs
-data/runtime
-npm-debug.log*
