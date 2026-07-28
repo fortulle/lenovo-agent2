@@ -5,6 +5,7 @@ playwright-report/
 test-results/
 output/
 .playwright-cli/
+.superpowers/
 .env
 .env.*
 !.env.example
