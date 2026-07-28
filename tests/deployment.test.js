@@ -25,6 +25,7 @@ test("container allow-lists runtime files and excludes local secrets", () => {
   assert.match(dockerfile, /^COPY --chown=node:node src \.\/src$/m);
   assert.match(dockerfile, /^COPY --chown=node:node public \.\/public$/m);
   assert.match(dockerfile, /^COPY --chown=node:node data\/seed \.\/data\/seed$/m);
+  assert.match(dockerfile, /^COPY --chown=node:node solver\/cp_sat_solver\.py \.\/solver\/cp_sat_solver\.py$/m);
   for (const ignoredPath of [".env", ".env.*", "deploy/certs", "*.pem", "*.key", ".superpowers", ".playwright-cli", ".worktrees"]) {
     assert.match(dockerignore, new RegExp(`^${ignoredPath.replace(/[.*]/g, "\\$&")}$`, "m"));
   }
@@ -43,5 +44,5 @@ test("container stays non-root and includes the compose healthcheck client", () 
 test("README keeps the CP-SAT interpreter inside the container", () => {
   const readme = readFileSync("README.md", "utf8");
 
-  assert.match(readme, /docker run --rm -p 3000:3000 --env-file \.env --env CP_SAT_PYTHON=\/opt\/venv\/bin\/python datacenter-mgr:cp-sat/);
+  assert.match(readme, /docker run --rm -p 3000:3000 --env-file \.env --env HOST=0\.0\.0\.0 --env CP_SAT_PYTHON=\/opt\/venv\/bin\/python datacenter-mgr:cp-sat/);
 });

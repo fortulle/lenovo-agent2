@@ -18,6 +18,7 @@ COPY --chown=node:node server.js ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
 COPY --chown=node:node data/seed ./data/seed
+COPY --chown=node:node solver/cp_sat_solver.py ./solver/cp_sat_solver.py
 COPY --chown=node:node scripts/reset-demo-data.js ./scripts/reset-demo-data.js
 
 RUN mkdir -p /app/data/runtime && chown -R node:node /app/data/runtime

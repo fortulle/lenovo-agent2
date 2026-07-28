@@ -71,10 +71,10 @@ CP_SAT_TIMEOUT_MS=2500
 
 ```powershell
 docker build -t datacenter-mgr:cp-sat .
-docker run --rm -p 3000:3000 --env-file .env --env CP_SAT_PYTHON=/opt/venv/bin/python datacenter-mgr:cp-sat
+docker run --rm -p 3000:3000 --env-file .env --env HOST=0.0.0.0 --env CP_SAT_PYTHON=/opt/venv/bin/python datacenter-mgr:cp-sat
 ```
 
-最后的 `--env CP_SAT_PYTHON` 明确覆盖了本地 `.env` 中的 Windows 路径，从而保持 Python 运行时位于服务器容器内。远程用户仅需访问网站 URL；禁用 CP-SAT 或 Python 运行时不可用时，规划仍会使用 Beam Search 回退，不会停止规划功能。
+最后的 `--env HOST` 和 `--env CP_SAT_PYTHON` 明确覆盖了本地 `.env` 中的 Windows 路径与仅本机绑定设置，从而保持容器的外网监听与容器内 Python 运行时。远程用户仅需访问网站 URL；禁用 CP-SAT 或 Python 运行时不可用时，规划仍会使用 Beam Search 回退，不会停止规划功能。
 
 ## Docker 运行
 
