@@ -7,6 +7,20 @@ export function getAgentConfig(env = process.env) {
   };
 }
 
+function boundedInteger(value, fallback, minimum, maximum) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(maximum, Math.max(minimum, Math.trunc(parsed)));
+}
+
+export function getCpSatConfig(env = process.env) {
+  return {
+    enabled: env.CP_SAT_ENABLED?.trim().toLowerCase() === "true",
+    pythonPath: env.CP_SAT_PYTHON?.trim() || "python",
+    timeoutMs: boundedInteger(env.CP_SAT_TIMEOUT_MS, 2_500, 500, 10_000),
+  };
+}
+
 export function getAuthConfig(env = process.env) {
   return {
     sessionSecret: env.SESSION_SECRET?.trim() ?? "",
