@@ -53,6 +53,7 @@ test("placement closes through one final confirmation and inventory verification
   await expect(page.locator(".decision-comparison")).toContainText("规则基线");
   await expect(page.locator(".agent-intervention")).toContainText("Agent 状态");
   await expect(page.locator(".candidate-card").first()).toContainText(/U\d+–U\d+/);
+  await expect(page.locator(".solver-evidence")).toContainText("Beam Search");
   await page.screenshot({ path: "output/playwright/placement-strategy.png", fullPage: true });
   await page.getByRole("button", { name: "进入最终确认" }).click();
   await expect(page.getByRole("dialog")).toContainText("这是唯一一次确认");

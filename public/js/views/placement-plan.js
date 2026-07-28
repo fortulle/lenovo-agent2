@@ -169,6 +169,25 @@ function migrationImpact(impact) {
   ]);
 }
 
+function solverEvidence(solver) {
+  if (!solver) return null;
+  const engine = solver.engine === "cp_sat" ? "CP-SAT" : "Beam Search";
+  const tone = solver.engine === "cp_sat" && ["optimal", "feasible"].includes(solver.status)
+    ? "ok"
+    : solver.fallback_reason
+      ? "warning"
+      : "neutral";
+  return h("section", { className: "solver-evidence" }, [
+    h("div", { className: "candidate-ranks" }, [
+      statusBadge(`${engine} · ${solver.status}`, tone),
+      h("span", { text: `${Number(solver.duration_ms) || 0}ms · ${Number(solver.candidate_count) || 0} 个候选` }),
+    ]),
+    solver.fallback_reason
+      ? h("p", { text: `求解器已安全回退：${solver.fallback_reason}` })
+      : h("p", { text: "所有候选均已通过确定性风险规则复核。" }),
+  ]);
+}
+
 export function openPlanConfirmation(plan, onComplete) {
   const isRemoval = plan.kind === "removal";
   const body = h("div", { className: "confirmation-content" }, [
@@ -235,6 +254,7 @@ export function renderPlacementPlan(plan, state) {
       ]),
       statusBadge(plan.status, plan.validation?.allowed ? "ok" : "danger"),
     ]),
+    isRemoval ? null : solverEvidence(plan.solver),
     isRemoval ? h("section", { className: "removal-summary" }, [
       h("p", { className: "section-kicker", text: "REMOVE / VERIFY / AUDIT" }),
       h("strong", { text: removalAction?.device?.hostname || removalAction?.device_id || "待取出设备" }),

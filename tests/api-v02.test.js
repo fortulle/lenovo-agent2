@@ -48,6 +48,9 @@ test("V0.2 API creates and executes a plan through one confirmation", async () =
     const created = await request("/api/plans", { method: "POST", body: placementRequest() });
     assert.equal(created.response.status, 201);
     assert.equal(created.body.status, "awaiting_confirmation");
+    assert.ok(["cp_sat", "beam_search"].includes(created.body.solver.engine));
+    assert.ok(["optimal", "feasible", "disabled", "fallback", "infeasible"].includes(created.body.solver.status));
+    assert.equal(Number.isInteger(created.body.solver.candidate_count), true);
 
     const before = await request("/api/racks/CAB-03");
     assert.equal(before.body.devices.some((device) => device.id === "SRV-API-V02"), false);

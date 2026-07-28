@@ -132,6 +132,14 @@ test("placement planning compares strategies, Agent scores, and migration impact
   for (const field of ["baseline_score", "agent_score", "score_breakdown", "maintenance_window", "rollback_actions", "snapshot_version"]) {
     assert.match(planView, new RegExp(field));
   }
+  for (const field of [
+    "solver.engine",
+    "solver.status",
+    "solver.duration_ms",
+    "solver.candidate_count",
+    "solver.fallback_reason",
+  ]) assert.match(planView, new RegExp(field.replace(".", "\\.")));
+  assert.match(planView, /CP-SAT|Beam Search/);
   assert.doesNotMatch(planView, /\.innerHTML/);
 });
 
