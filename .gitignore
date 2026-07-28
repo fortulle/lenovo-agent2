@@ -1,0 +1,14 @@
+.worktrees/
+data/runtime/
+node_modules/
+playwright-report/
+test-results/
+output/
+.playwright-cli/
+.superpowers/
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
