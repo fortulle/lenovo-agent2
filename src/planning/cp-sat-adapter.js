@@ -1,0 +1,162 @@
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getCpSatConfig } from "../config.js";
+import { evaluateActions } from "../domain/constraint-engine.js";
+import { buildCpSatProblem } from "./cp-sat-slots.js";
+import { placementDevice } from "./candidate-generator.js";
+
+const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+const defaultScriptPath = join(root, "solver", "cp_sat_solver.py");
+const MAX_BUFFER = 2_000_000;
+
+function metadata(status, durationMs = 0, candidateCount = 0, fallbackReason = null, engine = "cp_sat") {
+  return {
+    engine,
+    status,
+    duration_ms: Number(durationMs) || 0,
+    candidate_count: candidateCount,
+    fallback_reason: fallbackReason,
+  };
+}
+
+function unavailable(code, durationMs = 0) {
+  return {
+    outcome: "unavailable",
+    candidates: [],
+    solver: metadata("fallback", durationMs, 0, code, "beam_search"),
+  };
+}
+
+function processFailure(result) {
+  if (result.error?.code === "ENOENT") return "CP_SAT_PYTHON_UNAVAILABLE";
+  if (result.error?.code === "ETIMEDOUT") return "CP_SAT_TIMEOUT";
+  if (result.error?.code === "ENOBUFS") return "CP_SAT_OUTPUT_TOO_LARGE";
+  if (/No module named ['\"]ortools/i.test(result.stderr ?? "")) return "CP_SAT_DEPENDENCY_MISSING";
+  return "CP_SAT_PROCESS_FAILED";
+}
+
+function parseOutput(result) {
+  if (result.error || result.status !== 0) {
+    throw Object.assign(new Error("CP-SAT process failed"), { code: processFailure(result) });
+  }
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    throw Object.assign(new Error("CP-SAT output is not JSON"), { code: "CP_SAT_OUTPUT_INVALID" });
+  }
+}
+
+function matchedSlot(problem, placement) {
+  return problem.slots.find((slot) =>
+    slot.rack_id === placement.rack_id
+    && slot.layer_id === placement.layer_id
+    && slot.start_u === Number(placement.start_u));
+}
+
+function candidateFromOutput(state, request, problem, output, validator, index) {
+  if (!Array.isArray(output.placements) || output.placements.length !== request.count) {
+    throw Object.assign(new Error("Candidate placement count is invalid"), { code: "CP_SAT_CONTRACT_INVALID" });
+  }
+  const indexes = new Set(output.placements.map((placement) => Number(placement.device_index)));
+  if (indexes.size !== request.count || [...indexes].some((value) => value < 0 || value >= request.count)) {
+    throw Object.assign(new Error("Candidate device indexes are invalid"), { code: "CP_SAT_CONTRACT_INVALID" });
+  }
+  const placements = [...output.placements].sort((left, right) => left.device_index - right.device_index);
+  const actions = placements.map((placement) => {
+    const slot = matchedSlot(problem, placement);
+    if (!slot) throw Object.assign(new Error("Candidate references an unknown slot"), { code: "CP_SAT_CONTRACT_INVALID" });
+    return {
+      type: "place_device",
+      rack_id: slot.rack_id,
+      layer_id: slot.layer_id,
+      start_u: slot.start_u,
+      device: placementDevice(request, placement.device_index, slot.start_u),
+    };
+  });
+  const validation = validator(state, actions);
+  return {
+    id: `CP-SAT-${String(index + 1).padStart(2, "0")}-${actions.map((action) => `${action.rack_id}-${action.layer_id}-${action.start_u}`).join("--")}`,
+    rack_id: actions[0]?.rack_id ?? null,
+    layer_id: actions[0]?.layer_id ?? null,
+    actions,
+    validation,
+    cp_sat_objective: Number(output.objective_value),
+  };
+}
+
+export function createCpSatAdapter({
+  config = getCpSatConfig(),
+  validator = evaluateActions,
+  runProcess = spawnSync,
+  scriptPath = defaultScriptPath,
+} = {}) {
+  return {
+    solve(state, request, { strategyId = "balanced_optimal" } = {}) {
+      if (!config.enabled) {
+        return {
+          outcome: "unavailable",
+          candidates: [],
+          solver: metadata("disabled", 0, 0, null, "beam_search"),
+        };
+      }
+      const problem = buildCpSatProblem(state, request, {
+        strategyId,
+        maxCandidates: 4,
+        timeLimitMs: 2_000,
+      });
+      let payload;
+      try {
+        const serialized = JSON.stringify(problem);
+        if (Buffer.byteLength(serialized, "utf8") > MAX_BUFFER) {
+          return unavailable("CP_SAT_CONTRACT_INVALID");
+        }
+        const result = runProcess(config.pythonPath, [scriptPath], {
+          input: serialized,
+          encoding: "utf8",
+          timeout: config.timeoutMs,
+          maxBuffer: MAX_BUFFER,
+          windowsHide: true,
+          shell: false,
+        });
+        payload = parseOutput(result);
+      } catch (error) {
+        return unavailable(error.code ?? "CP_SAT_PROCESS_FAILED", config.timeoutMs);
+      }
+      if (
+        payload?.schema_version !== 1
+        || payload.engine !== "cp_sat"
+        || !["optimal", "feasible", "infeasible", "unknown"].includes(payload.status)
+        || !Array.isArray(payload.candidates)
+        || payload.candidates.length > 4
+      ) return unavailable("CP_SAT_CONTRACT_INVALID", payload?.duration_ms);
+      if (payload.status === "infeasible") {
+        return {
+          outcome: "infeasible",
+          candidates: [],
+          solver: metadata("infeasible", payload.duration_ms, 0),
+        };
+      }
+      if (payload.status === "unknown") return unavailable("CP_SAT_UNKNOWN", payload.duration_ms);
+      try {
+        const converted = payload.candidates.map((candidate, index) =>
+          candidateFromOutput(state, request, problem, candidate, validator, index));
+        const signatures = converted.map((candidate) =>
+          candidate.actions.map((action) =>
+            `${action.device.id}:${action.rack_id}:${action.layer_id}:${action.start_u}`).join("|"));
+        if (new Set(signatures).size !== signatures.length) {
+          return unavailable("CP_SAT_CONTRACT_INVALID", payload.duration_ms);
+        }
+        const allowed = converted.filter((candidate) => candidate.validation.allowed);
+        if (allowed.length === 0) return unavailable("CP_SAT_VALIDATION_REJECTED", payload.duration_ms);
+        return {
+          outcome: "success",
+          candidates: allowed,
+          solver: metadata(payload.status, payload.duration_ms, allowed.length),
+        };
+      } catch (error) {
+        return unavailable(error.code ?? "CP_SAT_CONTRACT_INVALID", payload.duration_ms);
+      }
+    },
+  };
+}

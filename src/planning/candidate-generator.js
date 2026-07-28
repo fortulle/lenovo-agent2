@@ -1,7 +1,7 @@
 import { applyActions, evaluateActions } from "../domain/constraint-engine.js";
 import { freeIntervals } from "../domain/rack-layout.js";
 
-function deviceFor(request, index, startU) {
+export function placementDevice(request, index, startU) {
   const suffix = request.count > 1 ? `-${index + 1}` : "";
   return {
     ...structuredClone(request),
@@ -78,7 +78,7 @@ function expandPlacementBeams(baseState, request, { maxBeams, validator, initial
     for (const beam of beams) {
       for (const interval of availableIntervals(beam.projected, request)) {
         if (!replicaDomainAvailable(baseState, request, beam.actions, interval.rack_id)) continue;
-        const device = deviceFor(request, index, interval.start_u);
+        const device = placementDevice(request, index, interval.start_u);
         const action = {
           type: "place_device",
           rack_id: interval.rack_id,
