@@ -4,11 +4,25 @@ import { spawnSync } from "node:child_process";
 const defaultPython = process.platform === "win32"
   ? ".venv\\Scripts\\python.exe"
   : ".venv/bin/python";
-const pythonPath = process.env.CP_SAT_PYTHON || defaultPython;
+const explicitPythonPath = process.env.CP_SAT_PYTHON;
+const pythonPath = explicitPythonPath || defaultPython;
+const mustExistOnDisk = !explicitPythonPath || pythonPath.includes("/") || pythonPath.includes("\\");
 
-if (!existsSync(pythonPath)) {
+if (mustExistOnDisk && !existsSync(pythonPath)) {
   process.stderr.write(`CP-SAT Python interpreter not found: ${pythonPath}\n`);
   process.exit(1);
+}
+
+function exitForChildResult(result, label) {
+  if (result.error) {
+    process.stderr.write(`${label} could not start: ${result.error.message}\n`);
+    process.exit(1);
+  }
+  if (result.signal) {
+    process.stderr.write(`${label} was terminated by ${result.signal}\n`);
+    process.exit(1);
+  }
+  if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
 const python = spawnSync(pythonPath, ["-m", "unittest", "solver.test_cp_sat_solver", "-v"], {
@@ -18,7 +32,7 @@ const python = spawnSync(pythonPath, ["-m", "unittest", "solver.test_cp_sat_solv
   windowsHide: true,
   shell: false,
 });
-if (python.status !== 0) process.exit(python.status ?? 1);
+exitForChildResult(python, "CP-SAT Python tests");
 
 const integration = spawnSync(process.execPath, ["--test", "tests/cp-sat-integration.test.js"], {
   cwd: process.cwd(),
@@ -31,4 +45,4 @@ const integration = spawnSync(process.execPath, ["--test", "tests/cp-sat-integra
   windowsHide: true,
   shell: false,
 });
-process.exit(integration.status ?? 1);
+exitForChildResult(integration, "CP-SAT integration test");

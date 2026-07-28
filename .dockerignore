@@ -1,8 +1,16 @@
 .git
+.worktrees
+.agents
+.codex
+.superpowers
+.playwright-cli
 .env
 .env.*
 !.env.example
 .venv
+deploy/certs
+*.pem
+*.key
 node_modules
 data/runtime
 output
